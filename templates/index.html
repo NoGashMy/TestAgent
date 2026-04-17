@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智能错题分析助手</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- 顶部导航栏 -->
+        <header class="app-header">
+            <div class="logo">
+                <i class="fas fa-graduation-cap"></i>
+                <h1>智能错题分析助手</h1>
+            </div>
+            <div class="user-info">
+                <span class="account-placeholder">账号管理（敬请期待）</span>
+            </div>
+        </header>
+
+        <main class="main-content">
+            <!-- 左侧会话历史区 -->
+            <aside class="sidebar">
+                <div class="session-header">
+                    <h2><i class="fas fa-history"></i> 会话历史</h2>
+                    <button class="btn-new-session" id="newSessionBtn">
+                        <i class="fas fa-plus"></i> 新建会话
+                    </button>
+                </div>
+                <div class="session-list" id="sessionList">
+                    <!-- 会话列表将通过JavaScript动态生成 -->
+                    <div class="session-item active">
+                        <i class="fas fa-comment"></i>
+                        <span>默认会话</span>
+                        <div class="session-actions">
+                            <button class="btn-rename" title="重命名"><i class="fas fa-pencil-alt"></i></button>
+                            <button class="btn-delete" title="删除"><i class="fas fa-trash"></i></button>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- 中间主要内容区 -->
+            <div class="content-area">
+                <!-- 上传区域 -->
+                <section class="upload-section active" id="uploadSection">
+                    <h2><i class="fas fa-cloud-upload-alt"></i> 上传错题材料</h2>
+                    <p class="section-description">请上传您的试卷原卷、答题卡图片和个人答题情况</p>
+                    
+                    <div class="upload-grid">
+                        <div class="upload-card">
+                            <div class="upload-icon">
+                                <i class="fas fa-file-pdf"></i>
+                            </div>
+                            <h3>试卷原卷</h3>
+                            <p>PDF或图片格式</p>
+                            <div class="upload-zone" id="paperUploadZone">
+                                <i class="fas fa-upload"></i>
+                                <p>点击或拖拽文件上传</p>
+                                <input type="file" id="paperFile" accept=".pdf,.png,.jpg,.jpeg" hidden>
+                            </div>
+                            <div class="file-info" id="paperFileInfo"></div>
+                        </div>
+                        
+                        <div class="upload-card">
+                            <div class="upload-icon">
+                                <i class="fas fa-image"></i>
+                            </div>
+                            <h3>答题卡图片</h3>
+                            <p>JPG或PNG格式</p>
+                            <div class="upload-zone" id="answerSheetUploadZone">
+                                <i class="fas fa-upload"></i>
+                                <p>点击或拖拽图片上传</p>
+                                <input type="file" id="answerSheetFile" accept=".png,.jpg,.jpeg" hidden>
+                            </div>
+                            <div class="file-info" id="answerSheetFileInfo"></div>
+                        </div>
+                        
+                        <div class="upload-card">
+                            <div class="upload-icon">
+                                <i class="fas fa-edit"></i>
+                            </div>
+                            <h3>答题情况</h3>
+                            <p>描述或图片格式</p>
+                            <div class="upload-zone" id="answerInfoUploadZone">
+                                <i class="fas fa-upload"></i>
+                                <p>点击上传或输入描述</p>
+                                <input type="file" id="answerInfoFile" accept=".png,.jpg,.jpeg,.txt" hidden>
+                            </div>
+                            <textarea id="answerInfoText" placeholder="或者在这里输入您的答题情况描述..."></textarea>
+                            <div class="file-info" id="answerInfoFileInfo"></div>
+                        </div>
+                    </div>
+                    
+                    <div class="upload-actions">
+                        <button class="btn-primary" id="analyzeBtn">
+                            <i class="fas fa-magic"></i> 开始分析
+                        </button>
+                        <button class="btn-secondary" id="resetBtn">
+                            <i class="fas fa-redo"></i> 重置
+                        </button>
+                    </div>
+                    
+                    <div class="upload-progress" id="uploadProgress" style="display: none;">
+                        <div class="progress-bar">
+                            <div class="progress-fill" id="progressFill"></div>
+                        </div>
+                        <p class="progress-text" id="progressText">上传中...</p>
+                    </div>
+                </section>
+                
+                <!-- 聊天区域（默认隐藏） -->
+                <section class="chat-section" id="chatSection">
+                    <div class="chat-header">
+                        <h2><i class="fas fa-comments"></i> 错题分析对话</h2>
+                        <div class="chat-actions">
+                            <button class="btn-secondary" id="generateReportBtn">
+                                <i class="fas fa-file-alt"></i> 生成报告
+                            </button>
+                            <button class="btn-secondary" id="backToUploadBtn">
+                                <i class="fas fa-arrow-left"></i> 返回上传
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div class="chat-container">
+                        <div class="chat-messages" id="chatMessages">
+                            <!-- 聊天消息将通过JavaScript动态生成 -->
+                            <div class="message ai-message">
+                                <div class="message-avatar">
+                                    <i class="fas fa-robot"></i>
+                                </div>
+                                <div class="message-content">
+                                    <p>您好！我是智能错题分析助手。我已经收到您上传的材料，可以开始分析您的错题了。</p>
+                                    <p>您可以向我提问关于错题的任何问题，比如：</p>
+                                    <ul>
+                                        <li>这道题为什么错了？</li>
+                                        <li>相关的知识点是什么？</li>
+                                        <li>如何避免类似的错误？</li>
+                                        <li>请给我一些学习建议。</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="chat-input-area">
+                            <div class="material-preview-toggle">
+                                <button class="btn-toggle" id="toggleMaterialPreview">
+                                    <i class="fas fa-eye"></i> 查看材料
+                                </button>
+                            </div>
+                            <div class="input-wrapper">
+                                <textarea id="chatInput" placeholder="输入您的问题..."></textarea>
+                                <button class="btn-send" id="sendMessageBtn">
+                                    <i class="fas fa-paper-plane"></i> 发送
+                                </button>
+                            </div>
+                            <div class="input-actions">
+                                <button class="btn-icon" title="清空对话" id="clearChatBtn">
+                                    <i class="fas fa-trash"></i> 清空
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+            
+            <!-- 右侧材料预览区（默认隐藏） -->
+            <aside class="material-sidebar" id="materialSidebar">
+                <div class="material-header">
+                    <h2><i class="fas fa-images"></i> 材料预览</h2>
+                    <button class="btn-close" id="closeMaterialPreview">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                
+                <div class="material-content">
+                    <div class="material-item">
+                        <h3><i class="fas fa-file-pdf"></i> 试卷原卷</h3>
+                        <div class="material-preview" id="paperPreview">
+                            <p class="no-material">尚未上传</p>
+                        </div>
+                    </div>
+                    
+                    <div class="material-item">
+                        <h3><i class="fas fa-image"></i> 答题卡图片</h3>
+                        <div class="material-preview" id="answerSheetPreview">
+                            <p class="no-material">尚未上传</p>
+                        </div>
+                    </div>
+                    
+                    <div class="material-item">
+                        <h3><i class="fas fa-edit"></i> 答题情况</h3>
+                        <div class="material-preview" id="answerInfoPreview">
+                            <p class="no-material">尚未上传</p>
+                        </div>
+                    </div>
+                </div>
+            </aside>
+        </main>
+        
+        <footer class="app-footer">
+            <p>© 2026 智能错题分析助手 - 为中学生提供专业的错题分析服务</p>
+            <p class="footer-note">注意：所有数据本地存储，保护您的隐私安全</p>
+        </footer>
+    </div>
+    
+    <script src="/static/js/main.js"></script>
+</body>
+</html>

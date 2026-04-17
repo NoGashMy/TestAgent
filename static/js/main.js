@@ -1,0 +1,997 @@
+/**
+ * 智能错题分析助手 - 主JavaScript文件（重构版本）
+ * 所有前端逻辑集中在此文件
+ * 
+ * 重构目标：
+ * 1. 修复点击会话历史时无法切换到聊天界面的bug
+ * 2. 修复切换会话时材料侧边栏不会隐藏的bug
+ * 3. 提高代码可读性：更多注释、提取全局常量、简化实现
+ */
+
+// ==================== 全局常量定义 ====================
+const APP_CONSTANTS = {
+    // 页面状态常量
+    PAGE_UPLOAD: 'upload',
+    PAGE_CHAT: 'chat',
+    
+    // 消息类型常量
+    MESSAGE_TYPE_AI: 'ai',
+    MESSAGE_TYPE_USER: 'user',
+    
+    // 文件类型常量
+    FILE_TYPE_PAPER: 'paper',
+    FILE_TYPE_ANSWER_SHEET: 'answerSheet',
+    FILE_TYPE_ANSWER_INFO: 'answerInfo',
+    
+    // 上传区域ID映射
+    UPLOAD_ZONE_IDS: {
+        PAPER: 'paperUploadZone',
+        ANSWER_SHEET: 'answerSheetUploadZone',
+        ANSWER_INFO: 'answerInfoUploadZone'
+    },
+    
+    // 颜色常量
+    COLORS: {
+        PRIMARY: '#4a6fa5',
+        SUCCESS: '#2ed573',
+        AI_AVATAR: '#4a6fa5',
+        USER_AVATAR: '#2ed573',
+        BORDER_DEFAULT: '#b8c4d6',
+        BORDER_DRAGOVER: '#4a6fa5',
+        BACKGROUND_DRAGOVER: '#f8fafc'
+    },
+    
+    // 初始AI消息
+    INITIAL_AI_MESSAGE: `您好！我是智能错题分析助手。我已经收到您上传的材料，可以开始分析您的错题了。
+
+您可以向我提问关于错题的任何问题，比如：
+• 这道题为什么错了？
+• 相关的知识点是什么？
+• 如何避免类似的错误？
+• 请给我一些学习建议。`,
+    
+    // 系统提示词（用于AI对话）
+    SYSTEM_PROMPT: `你是一个智能错题分析助手，专门帮助中学生分析错题。
+你的任务是根据学生上传的试卷、答题卡和答题情况，分析错题原因，定位知识点，提供改进建议。
+请用专业但友好的语言回答，帮助学生学习进步。`,
+    
+    // 错误消息
+    ERROR_MESSAGES: {
+        NO_FILES: '请至少上传一个文件或输入答题情况',
+        UPLOAD_FAILED: '上传失败',
+        CHAT_FAILED: '发送消息失败',
+        GENERATE_REPORT_FAILED: '生成报告失败',
+        LOAD_SESSIONS_FAILED: '加载会话列表失败',
+        LOAD_REPORTS_FAILED: '加载报告列表失败',
+        AI_SERVICE_UNAVAILABLE: '抱歉，AI服务暂时不可用'
+    },
+    
+    // 进度文本
+    PROGRESS_TEXTS: {
+        PREPARING: '准备上传...',
+        UPLOADING: '上传中...',
+        UPLOAD_COMPLETE: '上传完成，正在分析...'
+    }
+};
+
+// ==================== 全局状态管理 ====================
+const AppState = {
+    // 当前会话状态
+    currentSession: null,
+    sessions: [],
+    
+    // 上传的文件信息
+    uploadedFiles: {
+        [APP_CONSTANTS.FILE_TYPE_PAPER]: null,
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET]: null,
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_INFO]: null
+    },
+    
+    // 聊天消息历史
+    chatHistory: [],
+    
+    // 当前页面状态
+    currentPage: APP_CONSTANTS.PAGE_UPLOAD, // 默认显示上传页面
+    materialSidebarVisible: false,
+    
+    // 报告数据
+    reports: []
+};
+
+// ==================== DOM元素缓存 ====================
+const DOM = {};
+
+/**
+ * 初始化应用
+ */
+document.addEventListener('DOMContentLoaded', function() {
+    console.log('智能错题分析助手 - 前端初始化（重构版本）');
+    
+    cacheDOMElements();
+    initEventListeners();
+    initState();
+    render();
+});
+
+/**
+ * 缓存DOM元素
+ */
+function cacheDOMElements() {
+    // 页面切换元素
+    DOM.uploadSection = document.getElementById('uploadSection');
+    DOM.chatSection = document.getElementById('chatSection');
+    DOM.materialSidebar = document.getElementById('materialSidebar');
+    
+    // 上传区域元素
+    DOM.paperUploadZone = document.getElementById(APP_CONSTANTS.UPLOAD_ZONE_IDS.PAPER);
+    DOM.paperFile = document.getElementById('paperFile');
+    DOM.paperFileInfo = document.getElementById('paperFileInfo');
+    
+    DOM.answerSheetUploadZone = document.getElementById(APP_CONSTANTS.UPLOAD_ZONE_IDS.ANSWER_SHEET);
+    DOM.answerSheetFile = document.getElementById('answerSheetFile');
+    DOM.answerSheetFileInfo = document.getElementById('answerSheetFileInfo');
+    
+    DOM.answerInfoUploadZone = document.getElementById(APP_CONSTANTS.UPLOAD_ZONE_IDS.ANSWER_INFO);
+    DOM.answerInfoFile = document.getElementById('answerInfoFile');
+    DOM.answerInfoText = document.getElementById('answerInfoText');
+    DOM.answerInfoFileInfo = document.getElementById('answerInfoFileInfo');
+    
+    // 按钮元素
+    DOM.analyzeBtn = document.getElementById('analyzeBtn');
+    DOM.resetBtn = document.getElementById('resetBtn');
+    DOM.newSessionBtn = document.getElementById('newSessionBtn');
+    DOM.generateReportBtn = document.getElementById('generateReportBtn');
+    DOM.backToUploadBtn = document.getElementById('backToUploadBtn');
+    DOM.toggleMaterialPreview = document.getElementById('toggleMaterialPreview');
+    DOM.closeMaterialPreview = document.getElementById('closeMaterialPreview');
+    DOM.sendMessageBtn = document.getElementById('sendMessageBtn');
+    DOM.clearChatBtn = document.getElementById('clearChatBtn');
+    DOM.chatInput = document.getElementById('chatInput');
+    
+    // 进度元素
+    DOM.uploadProgress = document.getElementById('uploadProgress');
+    DOM.progressFill = document.getElementById('progressFill');
+    DOM.progressText = document.getElementById('progressText');
+    
+    // 聊天区域元素
+    DOM.chatMessages = document.getElementById('chatMessages');
+    
+    // 预览区域元素
+    DOM.paperPreview = document.getElementById('paperPreview');
+    DOM.answerSheetPreview = document.getElementById('answerSheetPreview');
+    DOM.answerInfoPreview = document.getElementById('answerInfoPreview');
+    
+    // 会话列表元素
+    DOM.sessionList = document.getElementById('sessionList');
+}
+
+/**
+ * 初始化事件监听器
+ */
+function initEventListeners() {
+    // 文件上传区域点击事件
+    DOM.paperUploadZone?.addEventListener('click', () => DOM.paperFile?.click());
+    DOM.answerSheetUploadZone?.addEventListener('click', () => DOM.answerSheetFile?.click());
+    DOM.answerInfoUploadZone?.addEventListener('click', () => DOM.answerInfoFile?.click());
+    
+    // 文件选择变化事件
+    DOM.paperFile?.addEventListener('change', (e) => handleFileChange(APP_CONSTANTS.FILE_TYPE_PAPER, e));
+    DOM.answerSheetFile?.addEventListener('change', (e) => handleFileChange(APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET, e));
+    DOM.answerInfoFile?.addEventListener('change', (e) => handleFileChange(APP_CONSTANTS.FILE_TYPE_ANSWER_INFO, e));
+    
+    // 文本区域输入事件
+    DOM.answerInfoText?.addEventListener('input', handleAnswerInfoTextChange);
+    
+    // 拖放事件
+    initDragAndDrop();
+    
+    // 按钮点击事件
+    DOM.analyzeBtn?.addEventListener('click', handleAnalyzeClick);
+    DOM.resetBtn?.addEventListener('click', handleResetClick);
+    DOM.newSessionBtn?.addEventListener('click', handleNewSessionClick);
+    DOM.generateReportBtn?.addEventListener('click', handleGenerateReportClick);
+    DOM.backToUploadBtn?.addEventListener('click', handleBackToUploadClick);
+    DOM.toggleMaterialPreview?.addEventListener('click', toggleMaterialSidebar);
+    DOM.closeMaterialPreview?.addEventListener('click', toggleMaterialSidebar);
+    DOM.sendMessageBtn?.addEventListener('click', handleSendMessage);
+    DOM.clearChatBtn?.addEventListener('click', handleClearChat);
+    
+    // 聊天输入框回车事件
+    DOM.chatInput?.addEventListener('keypress', function(e) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            handleSendMessage();
+        }
+    });
+    
+    // 会话列表事件委托
+    DOM.sessionList?.addEventListener('click', handleSessionListClick);
+}
+
+/**
+ * 初始化拖放功能
+ */
+function initDragAndDrop() {
+    const uploadZones = [
+        DOM.paperUploadZone,
+        DOM.answerSheetUploadZone,
+        DOM.answerInfoUploadZone
+    ].filter(zone => zone !== null);
+    
+    uploadZones.forEach(zone => {
+        zone.addEventListener('dragover', function(e) {
+            e.preventDefault();
+            this.style.borderColor = APP_CONSTANTS.COLORS.BORDER_DRAGOVER;
+            this.style.backgroundColor = APP_CONSTANTS.COLORS.BACKGROUND_DRAGOVER;
+        });
+        
+        zone.addEventListener('dragleave', function(e) {
+            e.preventDefault();
+            this.style.borderColor = APP_CONSTANTS.COLORS.BORDER_DEFAULT;
+            this.style.backgroundColor = 'white';
+        });
+        
+        zone.addEventListener('drop', function(e) {
+            e.preventDefault();
+            this.style.borderColor = APP_CONSTANTS.COLORS.BORDER_DEFAULT;
+            this.style.backgroundColor = 'white';
+            
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                handleFileDrop(this.id, files[0]);
+            }
+        });
+    });
+}
+
+// ==================== 文件处理函数 ====================
+
+/**
+ * 处理文件选择变化
+ * @param {string} fileType - 文件类型
+ * @param {Event} e - 事件对象
+ */
+function handleFileChange(fileType, e) {
+    const file = e.target.files[0];
+    if (file) {
+        updateFileInfo(fileType, file);
+        updatePreview(fileType, file);
+    }
+}
+
+/**
+ * 处理答题情况文本输入变化
+ */
+function handleAnswerInfoTextChange() {
+    const text = DOM.answerInfoText.value.trim();
+    if (text) {
+        AppState.uploadedFiles[APP_CONSTANTS.FILE_TYPE_ANSWER_INFO] = {
+            type: 'text',
+            content: text,
+            name: '文本输入'
+        };
+        updatePreview(APP_CONSTANTS.FILE_TYPE_ANSWER_INFO, { type: 'text', content: text });
+    }
+}
+
+/**
+ * 处理文件拖放
+ * @param {string} zoneId - 拖放区域ID
+ * @param {File} file - 拖放的文件
+ */
+function handleFileDrop(zoneId, file) {
+    let fileType;
+    switch (zoneId) {
+        case APP_CONSTANTS.UPLOAD_ZONE_IDS.PAPER:
+            fileType = APP_CONSTANTS.FILE_TYPE_PAPER;
+            break;
+        case APP_CONSTANTS.UPLOAD_ZONE_IDS.ANSWER_SHEET:
+            fileType = APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET;
+            break;
+        case APP_CONSTANTS.UPLOAD_ZONE_IDS.ANSWER_INFO:
+            fileType = APP_CONSTANTS.FILE_TYPE_ANSWER_INFO;
+            break;
+        default:
+            return;
+    }
+    
+    updateFileInfo(fileType, file);
+    updatePreview(fileType, file);
+}
+
+/**
+ * 更新文件信息显示
+ * @param {string} fileType - 文件类型
+ * @param {File|Object} file - 文件对象或文本对象
+ */
+function updateFileInfo(fileType, file) {
+    const fileInfoEl = document.getElementById(`${fileType}FileInfo`);
+    if (!fileInfoEl) return;
+    
+    if (file && file.name) {
+        AppState.uploadedFiles[fileType] = {
+            file: file,
+            name: file.name,
+            size: formatFileSize(file.size),
+            type: file.type
+        };
+        
+        fileInfoEl.textContent = `${file.name} (${formatFileSize(file.size)})`;
+        fileInfoEl.style.color = APP_CONSTANTS.COLORS.SUCCESS;
+    } else if (file && file.type === 'text') {
+        AppState.uploadedFiles[fileType] = file;
+        fileInfoEl.textContent = '文本内容已输入';
+        fileInfoEl.style.color = APP_CONSTANTS.COLORS.SUCCESS;
+    }
+}
+
+/**
+ * 更新预览区域
+ * @param {string} fileType - 文件类型
+ * @param {File|Object} file - 文件对象或文本对象
+ */
+function updatePreview(fileType, file) {
+    const previewEl = document.getElementById(`${fileType}Preview`);
+    if (!previewEl) return;
+    
+    if (!file) {
+        previewEl.innerHTML = '<p class="no-material">尚未上传</p>';
+        return;
+    }
+    
+    if (file.type && file.type.startsWith('image/')) {
+        // 图片预览
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            previewEl.innerHTML = `
+                <img src="${e.target.result}" alt="${file.name}" style="max-width: 100%; max-height: 200px; border-radius: 4px;">
+                <p style="margin-top: 0.5rem; font-size: 0.8rem; color: #666;">${file.name}</p>
+            `;
+        };
+        reader.readAsDataURL(file);
+    } else if (file.type === 'text') {
+        // 文本预览
+        const textContent = file.content || '文本内容';
+        previewEl.innerHTML = `
+            <div style="background: white; padding: 0.5rem; border-radius: 4px; max-height: 150px; overflow-y: auto;">
+                <p style="margin: 0; font-size: 0.9rem; line-height: 1.4;">${textContent.substring(0, 200)}${textContent.length > 200 ? '...' : ''}</p>
+            </div>
+        `;
+    } else {
+        // 其他文件类型
+        previewEl.innerHTML = `
+            <div style="text-align: center;">
+                <i class="fas fa-file" style="font-size: 3rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; margin-bottom: 0.5rem;"></i>
+                <p style="font-size: 0.9rem; color: #666;">${file.name}</p>
+                <p style="font-size: 0.8rem; color: #999;">${formatFileSize(file.size)}</p>
+            </div>
+        `;
+    }
+}
+
+// ==================== 按钮点击处理函数 ====================
+
+/**
+ * 处理"开始分析"按钮点击
+ */
+async function handleAnalyzeClick() {
+    // 检查是否有文件上传
+    const hasFiles = Object.values(AppState.uploadedFiles).some(file => file !== null);
+    if (!hasFiles) {
+        alert(APP_CONSTANTS.ERROR_MESSAGES.NO_FILES);
+        return;
+    }
+    
+    showUploadProgress();
+    
+    try {
+        const formData = new FormData();
+        
+        // 添加文件到FormData
+        Object.entries(AppState.uploadedFiles).forEach(([key, file]) => {
+            if (file && file.file) {
+                formData.append(key, file.file);
+            } else if (key === APP_CONSTANTS.FILE_TYPE_ANSWER_INFO && file && file.type === 'text') {
+                formData.append('answerInfoText', file.content);
+            }
+        });
+        
+        simulateUploadProgress();
+        
+        const response = await fetch('/upload', {
+            method: 'POST',
+            body: formData
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            AppState.currentSession = result.data.sessionId;
+            hideUploadProgress();
+            
+            // 添加初始AI消息
+            addMessage(APP_CONSTANTS.MESSAGE_TYPE_AI, APP_CONSTANTS.INITIAL_AI_MESSAGE);
+            
+            // 切换到聊天界面
+            switchToChatPage();
+            
+            // 加载会话列表
+            loadSessions();
+        } else {
+            throw new Error(result.message);
+        }
+    } catch (error) {
+        console.error('上传失败:', error);
+        alert(`${APP_CONSTANTS.ERROR_MESSAGES.UPLOAD_FAILED}: ${error.message}`);
+        hideUploadProgress();
+    }
+}
+
+/**
+ * 处理"重置"按钮点击
+ */
+function handleResetClick() {
+    // 重置上传状态
+    AppState.uploadedFiles = {
+        [APP_CONSTANTS.FILE_TYPE_PAPER]: null,
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET]: null,
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_INFO]: null
+    };
+    
+    // 重置文件输入
+    DOM.paperFile.value = '';
+    DOM.answerSheetFile.value = '';
+    DOM.answerInfoFile.value = '';
+    DOM.answerInfoText.value = '';
+    
+    // 重置文件信息显示
+    DOM.paperFileInfo.textContent = '';
+    DOM.answerSheetFileInfo.textContent = '';
+    DOM.answerInfoFileInfo.textContent = '';
+    
+    // 重置预览
+    updatePreview(APP_CONSTANTS.FILE_TYPE_PAPER, null);
+    updatePreview(APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET, null);
+    updatePreview(APP_CONSTANTS.FILE_TYPE_ANSWER_INFO, null);
+    
+    hideUploadProgress();
+}
+
+/**
+ * 处理"新建会话"按钮点击
+ */
+async function handleNewSessionClick() {
+    const sessionName = prompt('请输入新会话名称:', `会话 ${AppState.sessions.length + 1}`);
+    if (sessionName) {
+        // 这里可以调用后端API创建新会话
+        const sessionId = 'session-' + Date.now();
+        const newSession = {
+            id: sessionId,
+            name: sessionName,
+            active: false
+        };
+        
+        AppState.sessions.push(newSession);
+        renderSessionList();
+    }
+}
+
+/**
+ * 处理"生成报告"按钮点击
+ */
+async function handleGenerateReportClick() {
+    if (!AppState.currentSession) {
+        alert('请先上传文件并开始分析');
+        return;
+    }
+    
+    try {
+        const response = await fetch('/generate_report', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                sessionId: AppState.currentSession
+            })
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            // 跳转到报告页面，传递报告ID
+            window.location.href = `/report?reportId=${result.data.reportId}`;
+        } else {
+            throw new Error(result.message);
+        }
+    } catch (error) {
+        console.error('生成报告失败:', error);
+        alert(`${APP_CONSTANTS.ERROR_MESSAGES.GENERATE_REPORT_FAILED}: ${error.message}`);
+    }
+}
+
+/**
+ * 处理"返回上传"按钮点击
+ */
+function handleBackToUploadClick() {
+    switchToUploadPage();
+}
+
+/**
+ * 处理"发送消息"按钮点击
+ */
+async function handleSendMessage() {
+    const message = DOM.chatInput.value.trim();
+    if (!message || !AppState.currentSession) return;
+    
+    // 添加用户消息到界面
+    addMessage(APP_CONSTANTS.MESSAGE_TYPE_USER, message);
+    
+    // 清空输入框
+    DOM.chatInput.value = '';
+    
+    try {
+        const response = await fetch('/chat', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                sessionId: AppState.currentSession,
+                message: message
+            })
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            // 添加AI回复
+            addMessage(APP_CONSTANTS.MESSAGE_TYPE_AI, result.data.response);
+        } else {
+            throw new Error(result.message);
+        }
+    } catch (error) {
+        console.error('发送消息失败:', error);
+        addMessage(APP_CONSTANTS.MESSAGE_TYPE_AI, `${APP_CONSTANTS.ERROR_MESSAGES.AI_SERVICE_UNAVAILABLE}: ${error.message}`);
+    }
+}
+
+/**
+ * 处理"清空对话"按钮点击
+ */
+function handleClearChat() {
+    if (confirm('确定要清空当前对话吗？')) {
+        AppState.chatHistory = [];
+        renderChatMessages();
+    }
+}
+
+/**
+ * 处理会话列表点击事件
+ * @param {Event} e - 事件对象
+ */
+function handleSessionListClick(e) {
+    const sessionItem = e.target.closest('.session-item');
+    if (!sessionItem) return;
+    
+    const sessionId = sessionItem.dataset.sessionId;
+    if (!sessionId) return;
+    
+    // 切换到指定会话（修复bug：必须切换到聊天界面）
+    switchToSession(sessionId);
+}
+
+// ==================== API调用函数 ====================
+
+/**
+ * 加载会话列表
+ */
+async function loadSessions() {
+    try {
+        const response = await fetch('/get_sessions');
+        const result = await response.json();
+        
+        if (result.success) {
+            AppState.sessions = result.data.map(session => ({
+                id: session.id,
+                name: session.name,
+                active: session.id === AppState.currentSession
+            }));
+            
+            renderSessionList();
+        }
+    } catch (error) {
+        console.error('加载会话列表失败:', error);
+    }
+}
+
+/**
+ * 加载报告列表
+ */
+async function loadReports() {
+    try {
+        const response = await fetch('/get_reports');
+        const result = await response.json();
+        
+        if (result.success) {
+            AppState.reports = result.data;
+        }
+    } catch (error) {
+        console.error('加载报告列表失败:', error);
+    }
+}
+
+/**
+ * 加载会话消息历史
+ * @param {string} sessionId - 会话ID
+ */
+async function loadSessionMessages(sessionId) {
+    try {
+        const response = await fetch(`/get_session_messages/${sessionId}`);
+        const result = await response.json();
+        
+        if (result.success) {
+            // 清空当前聊天历史
+            AppState.chatHistory = [];
+            
+            // 将后端消息格式转换为前端格式
+            result.data.messages.forEach(message => {
+                const frontendMessage = {
+                    id: AppState.chatHistory.length + 1,
+                    type: message.type, // 'ai' 或 'user'
+                    content: message.content,
+                    timestamp: message.timestamp ? 
+                        new Date(message.timestamp).toLocaleTimeString() : 
+                        new Date().toLocaleTimeString()
+                };
+                AppState.chatHistory.push(frontendMessage);
+            });
+            
+            renderChatMessages();
+        } else {
+            throw new Error(result.message);
+        }
+    } catch (error) {
+        console.error('加载会话消息失败:', error);
+        // 如果加载失败，清空当前消息并显示错误消息
+        AppState.chatHistory = [];
+        renderChatMessages();
+        
+        addMessage(APP_CONSTANTS.MESSAGE_TYPE_AI, `无法加载会话 "${sessionId}" 的消息历史: ${error.message}`);
+    }
+}
+
+/**
+ * 加载会话材料信息
+ * @param {string} sessionId - 会话ID
+ */
+async function loadSessionMaterials(sessionId) {
+    try {
+        const response = await fetch(`/get_session_materials/${sessionId}`);
+        const result = await response.json();
+        
+        if (result.success) {
+            // 更新材料预览区域
+            const materials = result.data.materials;
+            
+            // 更新试卷预览
+            if (materials.paper) {
+                if (materials.paper.type === 'file' && materials.paper.exists) {
+                    DOM.paperPreview.innerHTML = `
+                        <div style="text-align: center;">
+                            <i class="fas fa-file-pdf" style="font-size: 3rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; margin-bottom: 0.5rem;"></i>
+                            <p style="font-size: 0.9rem; color: #666;">${materials.paper.filename}</p>
+                            <a href="${materials.paper.url}" target="_blank" style="font-size: 0.8rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; text-decoration: none;">
+                                <i class="fas fa-external-link-alt"></i> 查看文件
+                            </a>
+                        </div>
+                    `;
+                } else {
+                    DOM.paperPreview.innerHTML = '<p class="no-material">试卷文件不存在或已删除</p>';
+                }
+            } else {
+                DOM.paperPreview.innerHTML = '<p class="no-material">未上传试卷</p>';
+            }
+            
+            // 更新答题卡预览
+            if (materials.answerSheet) {
+                if (materials.answerSheet.type === 'file' && materials.answerSheet.exists) {
+                    DOM.answerSheetPreview.innerHTML = `
+                        <img src="${materials.answerSheet.url}" alt="${materials.answerSheet.filename}" 
+                             style="max-width: 100%; max-height: 200px; border-radius: 4px; cursor: pointer;" 
+                             onclick="window.open('${materials.answerSheet.url}', '_blank')">
+                        <p style="margin-top: 0.5rem; font-size: 0.8rem; color: #666;">${materials.answerSheet.filename}</p>
+                        <p style="font-size: 0.7rem; color: #999; margin-top: 0.2rem;">点击图片查看原图</p>
+                    `;
+                } else {
+                    DOM.answerSheetPreview.innerHTML = '<p class="no-material">答题卡文件不存在或已删除</p>';
+                }
+            } else {
+                DOM.answerSheetPreview.innerHTML = '<p class="no-material">未上传答题卡</p>';
+            }
+            
+            // 更新答题情况预览
+            if (materials.answerInfo) {
+                if (materials.answerInfo.type === 'file' && materials.answerInfo.exists) {
+                    DOM.answerInfoPreview.innerHTML = `
+                        <div style="text-align: center;">
+                            <i class="fas fa-file-alt" style="font-size: 3rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; margin-bottom: 0.5rem;"></i>
+                            <p style="font-size: 0.9rem; color: #666;">${materials.answerInfo.filename}</p>
+                            <a href="${materials.answerInfo.url}" target="_blank" style="font-size: 0.8rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; text-decoration: none;">
+                                <i class="fas fa-external-link-alt"></i> 查看文件
+                            </a>
+                        </div>
+                    `;
+                } else if (materials.answerInfo.type === 'text') {
+                    const textContent = materials.answerInfo.content || '';
+                    DOM.answerInfoPreview.innerHTML = `
+                        <div style="background: white; padding: 0.5rem; border-radius: 4px; max-height: 150px; overflow-y: auto;">
+                            <p style="margin: 0; font-size: 0.9rem; line-height: 1.4;">${textContent.substring(0, 200)}${textContent.length > 200 ? '...' : ''}</p>
+                        </div>
+                        <p style="font-size: 0.7rem; color: #999; margin-top: 0.2rem;">文本答题情况</p>
+                    `;
+                } else {
+                    DOM.answerInfoPreview.innerHTML = '<p class="no-material">答题情况文件不存在或已删除</p>';
+                }
+            } else {
+                DOM.answerInfoPreview.innerHTML = '<p class="no-material">未上传答题情况</p>';
+            }
+        } else {
+            throw new Error(result.message);
+        }
+    } catch (error) {
+        console.error('加载会话材料失败:', error);
+        // 如果加载失败，显示默认内容
+        DOM.paperPreview.innerHTML = '<p class="no-material">材料加载失败</p>';
+        DOM.answerSheetPreview.innerHTML = '<p class="no-material">材料加载失败</p>';
+        DOM.answerInfoPreview.innerHTML = '<p class="no-material">材料加载失败</p>';
+    }
+}
+
+// ==================== 页面切换函数 ====================
+
+/**
+ * 切换到上传页面（新建会话）
+ */
+function switchToUploadPage() {
+    AppState.currentPage = APP_CONSTANTS.PAGE_UPLOAD;
+    AppState.currentSession = null; // 清空当前会话
+    AppState.chatHistory = []; // 清空聊天历史
+    AppState.materialSidebarVisible = false; // 隐藏材料侧边栏
+    render();
+}
+
+/**
+ * 切换到聊天页面（用于分析完成后）
+ */
+function switchToChatPage() {
+    AppState.currentPage = APP_CONSTANTS.PAGE_CHAT;
+    AppState.materialSidebarVisible = false; // 默认隐藏材料侧边栏
+    render();
+}
+
+/**
+ * 切换到指定会话
+ * @param {string} sessionId - 会话ID
+ */
+async function switchToSession(sessionId) {
+    // 更新会话状态
+    AppState.sessions.forEach(session => {
+        session.active = session.id === sessionId;
+    });
+    
+    AppState.currentSession = sessionId;
+    
+    // 修复bug：必须切换到聊天界面
+    AppState.currentPage = APP_CONSTANTS.PAGE_CHAT;
+    
+    // 修复bug：切换会话时隐藏材料侧边栏
+    AppState.materialSidebarVisible = false;
+    
+    // 重新渲染会话列表
+    renderSessionList();
+    
+    // 加载该会话的消息历史
+    await loadSessionMessages(sessionId);
+    
+    // 加载该会话的材料信息
+    await loadSessionMaterials(sessionId);
+    
+    // 渲染页面
+    render();
+}
+
+/**
+ * 切换材料侧边栏显示/隐藏
+ */
+function toggleMaterialSidebar() {
+    AppState.materialSidebarVisible = !AppState.materialSidebarVisible;
+    render();
+}
+
+// ==================== 进度显示函数 ====================
+
+/**
+ * 显示上传进度条
+ */
+function showUploadProgress() {
+    if (!DOM.uploadProgress || !DOM.progressFill || !DOM.progressText) return;
+    
+    DOM.uploadProgress.style.display = 'block';
+    DOM.progressFill.style.width = '0%';
+    DOM.progressText.textContent = APP_CONSTANTS.PROGRESS_TEXTS.PREPARING;
+}
+
+/**
+ * 隐藏上传进度条
+ */
+function hideUploadProgress() {
+    if (!DOM.uploadProgress) return;
+    DOM.uploadProgress.style.display = 'none';
+}
+
+/**
+ * 模拟上传进度
+ */
+function simulateUploadProgress() {
+    let progress = 0;
+    const interval = setInterval(() => {
+        progress += 5;
+        if (!DOM.progressFill || !DOM.progressText) return;
+        
+        DOM.progressFill.style.width = `${progress}%`;
+        DOM.progressText.textContent = `${APP_CONSTANTS.PROGRESS_TEXTS.UPLOADING} ${progress}%`;
+        
+        if (progress >= 100) {
+            clearInterval(interval);
+            DOM.progressText.textContent = APP_CONSTANTS.PROGRESS_TEXTS.UPLOAD_COMPLETE;
+        }
+    }, 100);
+}
+
+// ==================== 渲染函数 ====================
+
+/**
+ * 主渲染函数
+ */
+function render() {
+    // 根据当前页面显示/隐藏区域
+    if (AppState.currentPage === APP_CONSTANTS.PAGE_UPLOAD) {
+        DOM.uploadSection?.classList.add('active');
+        DOM.chatSection?.classList.remove('active');
+    } else {
+        DOM.uploadSection?.classList.remove('active');
+        DOM.chatSection?.classList.add('active');
+    }
+    
+    // 材料侧边栏可见性
+    if (AppState.materialSidebarVisible) {
+        DOM.materialSidebar?.classList.add('visible');
+        DOM.materialSidebar?.classList.remove('hidden');
+    } else {
+        DOM.materialSidebar?.classList.add('hidden');
+        DOM.materialSidebar?.classList.remove('visible');
+    }
+    
+    // 渲染会话列表
+    renderSessionList();
+    
+    // 渲染聊天消息
+    renderChatMessages();
+}
+
+/**
+ * 渲染会话列表
+ */
+function renderSessionList() {
+    if (!DOM.sessionList) return;
+    
+    DOM.sessionList.innerHTML = '';
+    
+    AppState.sessions.forEach(session => {
+        const sessionItem = document.createElement('div');
+        sessionItem.className = `session-item ${session.active ? 'active' : ''}`;
+        sessionItem.dataset.sessionId = session.id;
+        
+        sessionItem.innerHTML = `
+            <i class="fas fa-comment"></i>
+            <span>${session.name}</span>
+            <div class="session-actions">
+                <button class="btn-rename" title="重命名"><i class="fas fa-pencil-alt"></i></button>
+                <button class="btn-delete" title="删除"><i class="fas fa-trash"></i></button>
+            </div>
+        `;
+        
+        DOM.sessionList.appendChild(sessionItem);
+    });
+}
+
+/**
+ * 渲染聊天消息
+ */
+function renderChatMessages() {
+    if (!DOM.chatMessages) return;
+    
+    DOM.chatMessages.innerHTML = '';
+    
+    AppState.chatHistory.forEach(message => {
+        const messageEl = document.createElement('div');
+        messageEl.className = `message ${message.type}-message`;
+        
+        const avatarIcon = message.type === APP_CONSTANTS.MESSAGE_TYPE_AI ? 'fa-robot' : 'fa-user';
+        const avatarColor = message.type === APP_CONSTANTS.MESSAGE_TYPE_AI ? APP_CONSTANTS.COLORS.AI_AVATAR : APP_CONSTANTS.COLORS.USER_AVATAR;
+        
+        messageEl.innerHTML = `
+            <div class="message-avatar" style="background-color: ${avatarColor};">
+                <i class="fas ${avatarIcon}"></i>
+            </div>
+            <div class="message-content">
+                <p>${message.content.replace(/\n/g, '<br>')}</p>
+                ${message.timestamp ? `<p class="message-time" style="font-size: 0.8rem; color: #999; margin-top: 0.5rem; text-align: right;">${message.timestamp}</p>` : ''}
+            </div>
+        `;
+        
+        DOM.chatMessages.appendChild(messageEl);
+    });
+    
+    // 滚动到底部
+    if (DOM.chatMessages) {
+        DOM.chatMessages.scrollTop = DOM.chatMessages.scrollHeight;
+    }
+}
+
+/**
+ * 添加消息到聊天历史
+ * @param {string} type - 消息类型（ai/user）
+ * @param {string} content - 消息内容
+ */
+function addMessage(type, content) {
+    const message = {
+        id: AppState.chatHistory.length + 1,
+        type: type,
+        content: content,
+        timestamp: new Date().toLocaleTimeString()
+    };
+    
+    AppState.chatHistory.push(message);
+    renderChatMessages();
+}
+
+// ==================== 工具函数 ====================
+
+/**
+ * 格式化文件大小
+ * @param {number} bytes - 字节数
+ * @returns {string} 格式化后的文件大小
+ */
+function formatFileSize(bytes) {
+    if (bytes === 0) return '0 Bytes';
+    const k = 1024;
+    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+}
+
+/**
+ * 初始化应用状态
+ */
+function initState() {
+    console.log('应用状态初始化完成');
+    
+    // 加载会话列表
+    loadSessions();
+    
+    // 加载报告列表
+    loadReports();
+}
+
+// ==================== 导出全局对象（用于调试） ====================
+window.AppState = AppState;
+window.AppConstants = APP_CONSTANTS;
+window.AppFunctions = {
+    switchToUploadPage,
+    switchToChatPage,
+    switchToSession,
+    toggleMaterialSidebar,
+    addMessage
+};

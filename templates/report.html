@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>错题分析报告 - 智能错题分析助手</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+    <div class="report-container">
+        <!-- 顶部导航栏 -->
+        <header class="report-header">
+            <div class="logo">
+                <i class="fas fa-graduation-cap"></i>
+                <h1>智能错题分析助手</h1>
+            </div>
+            <div class="header-actions">
+                <a href="/" class="btn-back">
+                    <i class="fas fa-arrow-left"></i> 返回首页
+                </a>
+            </div>
+        </header>
+
+        <main class="report-content">
+            <!-- 报告标题和元信息 -->
+            <div class="report-meta">
+                <h2><i class="fas fa-file-alt"></i> 错题分析报告</h2>
+                <div class="meta-info">
+                    <div class="meta-item">
+                        <i class="fas fa-calendar"></i>
+                        <span>生成时间：<span id="reportDate">2026年4月15日</span></span>
+                    </div>
+                    <div class="meta-item">
+                        <i class="fas fa-user"></i>
+                        <span>学生：<span id="studentName">当前用户</span></span>
+                    </div>
+                    <div class="meta-item">
+                        <i class="fas fa-book"></i>
+                        <span>学科：<span id="subject">数学</span></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 报告主体内容 -->
+            <div class="report-sections">
+                <!-- 知识点分析 -->
+                <section class="report-section">
+                    <div class="section-header">
+                        <h3><i class="fas fa-brain"></i> 知识点分析</h3>
+                        <span class="section-tag">核心诊断</span>
+                    </div>
+                    <div class="section-content" id="knowledgeAnalysis">
+                        <p class="placeholder-text">知识点分析内容将在此显示。</p>
+                        <p class="placeholder-text">基于您上传的材料和对话记录，AI将分析出相关的知识点。</p>
+                    </div>
+                </section>
+
+                <!-- 错因分析 -->
+                <section class="report-section">
+                    <div class="section-header">
+                        <h3><i class="fas fa-search"></i> 错因分析</h3>
+                        <span class="section-tag">深度解析</span>
+                    </div>
+                    <div class="section-content" id="errorAnalysis">
+                        <p class="placeholder-text">错因分析内容将在此显示。</p>
+                        <p class="placeholder-text">AI将分析出错题的根本原因，包括概念理解、解题步骤、计算错误等。</p>
+                    </div>
+                </section>
+
+                <!-- 改进建议 -->
+                <section class="report-section">
+                    <div class="section-header">
+                        <h3><i class="fas fa-lightbulb"></i> 改进建议</h3>
+                        <span class="section-tag">学习指导</span>
+                    </div>
+                    <div class="section-content" id="improvementSuggestions">
+                        <p class="placeholder-text">改进建议内容将在此显示。</p>
+                        <p class="placeholder-text">AI将提供针对性的学习建议和练习推荐。</p>
+                    </div>
+                </section>
+
+                <!-- 对话摘要 -->
+                <section class="report-section">
+                    <div class="section-header">
+                        <h3><i class="fas fa-comments"></i> 对话摘要</h3>
+                        <span class="section-tag">交互记录</span>
+                    </div>
+                    <div class="section-content" id="conversationSummary">
+                        <p class="placeholder-text">关键对话摘要将在此显示。</p>
+                        <p class="placeholder-text">展示分析过程中的重要问答记录。</p>
+                    </div>
+                </section>
+            </div>
+
+            <!-- 历史报告列表 -->
+            <aside class="history-sidebar">
+                <div class="history-header">
+                    <h3><i class="fas fa-history"></i> 历史报告</h3>
+                    <button class="btn-refresh" id="refreshHistoryBtn">
+                        <i class="fas fa-sync-alt"></i>
+                    </button>
+                </div>
+                <div class="history-list" id="historyList">
+                    <!-- 历史报告将通过JavaScript动态生成 -->
+                    <div class="history-item">
+                        <div class="history-preview">
+                            <h4>数学期中考试错题分析</h4>
+                            <p>2026年4月15日</p>
+                            <span class="subject-tag">数学</span>
+                        </div>
+                        <button class="btn-view" title="查看报告">
+                            <i class="fas fa-eye"></i>
+                        </button>
+                        <button class="btn-delete" title="删除报告">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </div>
+                    <div class="history-item">
+                        <div class="history-preview">
+                            <h4>物理单元测试错题分析</h4>
+                            <p>2026年4月10日</p>
+                            <span class="subject-tag">物理</span>
+                        </div>
+                        <button class="btn-view" title="查看报告">
+                            <i class="fas fa-eye"></i>
+                        </button>
+                        <button class="btn-delete" title="删除报告">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="history-empty" id="historyEmpty" style="display: none;">
+                    <i class="fas fa-file-alt"></i>
+                    <p>暂无历史报告</p>
+                </div>
+            </aside>
+        </main>
+
+        <footer class="report-footer">
+            <div class="footer-actions">
+                <button class="btn-primary" id="downloadReportBtn">
+                    <i class="fas fa-download"></i> 下载报告
+                </button>
+                <button class="btn-secondary" id="printReportBtn">
+                    <i class="fas fa-print"></i> 打印报告
+                </button>
+                <button class="btn-secondary" id="newAnalysisBtn">
+                    <i class="fas fa-plus"></i> 新的分析
+                </button>
+            </div>
+            <p class="footer-note">© 2026 智能错题分析助手 - 所有数据本地存储，保护您的隐私安全</p>
+        </footer>
+    </div>
+
+    <script src="/static/js/report.js"></script>
+</body>
+</html>
