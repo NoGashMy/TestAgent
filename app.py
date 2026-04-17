@@ -177,10 +177,85 @@ def save_file(file, file_type):
     
     return None
 
+# ==================== 文件内容提取工具函数 ====================
+
+def extract_pdf_text(filepath):
+    """提取PDF文件中的文本内容"""
+    try:
+        from PyPDF2 import PdfReader
+        reader = PdfReader(filepath)
+        text = ""
+        for page in reader.pages:
+            page_text = page.extract_text()
+            if page_text:
+                text += page_text + "\n\n"
+        return text.strip()
+    except Exception as e:
+        print(f"PDF提取失败: {e}")
+        return ""
+
+def read_text_file(filepath):
+    """读取文本文件内容"""
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            return f.read()
+    except Exception as e:
+        print(f"文本文件读取失败: {e}")
+        return ""
+
+def get_session_materials_content(session_id):
+    """获取会话材料内容（文本形式）"""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT paper_file, answer_sheet_file, answer_info
+            FROM sessions WHERE id = ?
+        ''', (session_id,))
+        
+        session_data = cursor.fetchone()
+        conn.close()
+        
+        if not session_data:
+            return None
+        
+        materials_content = {
+            'paper': '',
+            'answer_sheet': '',
+            'answer_info': ''
+        }
+        
+        # 处理试卷文件
+        if session_data['paper_file']:
+            paper_path = config.UPLOAD_FOLDER / session_data['paper_file']
+            if paper_path.exists():
+                if paper_path.suffix.lower() == '.pdf':
+                    materials_content['paper'] = extract_pdf_text(paper_path)
+                elif paper_path.suffix.lower() == '.txt':
+                    materials_content['paper'] = read_text_file(paper_path)
+                # 图片文件将在多模态消息中处理
+        
+        # 处理答题情况
+        if session_data['answer_info']:
+            if session_data['answer_info'].startswith('answer_info_'):
+                answer_info_path = config.UPLOAD_FOLDER / session_data['answer_info']
+                if answer_info_path.exists():
+                    if answer_info_path.suffix.lower() == '.txt':
+                        materials_content['answer_info'] = read_text_file(answer_info_path)
+            else:
+                # 直接文本
+                materials_content['answer_info'] = session_data['answer_info']
+        
+        return materials_content
+        
+    except Exception as e:
+        print(f"获取会话材料内容失败: {e}")
+        return None
+
 # ==================== AI服务工具函数 ====================
 
-def call_qwen_api(messages):
-    """调用Qwen-VL-Max API进行对话分析"""
+def call_qwen_api(messages, images=None):
+    """调用Qwen-VL-Max API进行对话分析，支持多模态输入"""
     if not config.QWEN_API_KEY:
         # 如果没有API密钥，返回模拟响应
         return "这是模拟的AI回复。要使用真实的AI分析，请在配置文件中设置QWEN_API_KEY。"
@@ -191,9 +266,36 @@ def call_qwen_api(messages):
             'Content-Type': 'application/json'
         }
         
+        # 构建消息，支持多模态
+        api_messages = []
+        for msg in messages:
+            if images and msg.get('role') == 'user':
+                # 用户消息可能包含图片
+                user_message = {
+                    'role': 'user',
+                    'content': []
+                }
+                # 添加文本内容
+                if msg.get('content'):
+                    user_message['content'].append({
+                        'type': 'text',
+                        'text': msg['content']
+                    })
+                # 添加图片内容
+                for image_data in images:
+                    user_message['content'].append({
+                        'type': 'image_url',
+                        'image_url': {
+                            'url': image_data
+                        }
+                    })
+                api_messages.append(user_message)
+            else:
+                api_messages.append(msg)
+        
         data = {
             'model': config.QWEN_MODEL,
-            'messages': messages
+            'messages': api_messages
         }
         
         response = requests.post(
@@ -227,6 +329,42 @@ def get_session_messages(session_id):
         {'role': msg['role'], 'content': msg['content'], 'timestamp': msg['timestamp']}
         for msg in messages
     ]
+
+def get_session_files(session_id):
+    """获取会话中的图片文件（用于多模态分析）"""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT paper_file, answer_sheet_file, answer_info
+            FROM sessions WHERE id = ?
+        ''', (session_id,))
+        
+        session_data = cursor.fetchone()
+        conn.close()
+        
+        if not session_data:
+            return []
+        
+        image_files = []
+        
+        # 检查答题卡图片
+        if session_data['answer_sheet_file']:
+            answer_sheet_path = config.UPLOAD_FOLDER / session_data['answer_sheet_file']
+            if answer_sheet_path.exists() and answer_sheet_path.suffix.lower() in ['.jpg', '.jpeg', '.png', '.gif']:
+                image_files.append(str(answer_sheet_path))
+        
+        # 检查答题情况图片
+        if session_data['answer_info'] and session_data['answer_info'].startswith('answer_info_'):
+            answer_info_path = config.UPLOAD_FOLDER / session_data['answer_info']
+            if answer_info_path.exists() and answer_info_path.suffix.lower() in ['.jpg', '.jpeg', '.png', '.gif']:
+                image_files.append(str(answer_info_path))
+        
+        return image_files
+        
+    except Exception as e:
+        print(f"获取会话文件失败: {e}")
+        return []
 
 # ==================== API路由定义 ====================
 
@@ -302,7 +440,7 @@ def upload_file():
 
 @app.route('/chat', methods=['POST'])
 def chat():
-    """对话接口 - 向AI发送消息并获取回复"""
+    """对话接口 - 向AI发送消息并获取回复，支持多模态文件分析"""
     try:
         data = request.json
         session_id = data.get('sessionId')
@@ -314,7 +452,25 @@ def chat():
                 'message': API_MESSAGES['MISSING_PARAMS']
             }), 400
         
-        # 保存用户消息
+        # 获取会话材料内容
+        materials_content = get_session_materials_content(session_id)
+        
+        # 获取图片文件
+        image_files = get_session_files(session_id)
+        
+        # 构建增强的用户消息，包含材料内容
+        enhanced_message = message
+        
+        if materials_content:
+            # 添加试卷文本内容
+            if materials_content['paper']:
+                enhanced_message = f"【试卷内容】\n{materials_content['paper']}\n\n【我的问题】{message}"
+            
+            # 添加答题情况文本内容
+            if materials_content['answer_info']:
+                enhanced_message = f"{enhanced_message}\n\n【答题情况】\n{materials_content['answer_info']}"
+        
+        # 保存用户消息（保存原始消息，不是增强后的）
         conn = get_db_connection()
         cursor = conn.cursor()
         
@@ -336,13 +492,46 @@ def chat():
         # 构建AI消息
         messages = [{'role': 'system', 'content': AI_PROMPTS['SYSTEM']}]
         for msg in history:
-            messages.append({
-                'role': 'assistant' if msg['role'] == 'assistant' else 'user',
-                'content': msg['content']
-            })
+            # 对于最新的用户消息，使用增强版本
+            if msg['role'] == 'user' and msg['content'] == message:
+                messages.append({
+                    'role': 'user',
+                    'content': enhanced_message
+                })
+            else:
+                messages.append({
+                    'role': 'assistant' if msg['role'] == 'assistant' else 'user',
+                    'content': msg['content']
+                })
         
-        # 调用AI
-        ai_response = call_qwen_api(messages)
+        # 处理图片文件为base64编码
+        image_data_list = []
+        for image_path in image_files:
+            try:
+                # 读取图片文件并转换为base64
+                import base64
+                with open(image_path, 'rb') as image_file:
+                    image_bytes = image_file.read()
+                    image_base64 = base64.b64encode(image_bytes).decode('utf-8')
+                    
+                    # 根据文件类型确定MIME类型
+                    if image_path.lower().endswith('.png'):
+                        mime_type = 'image/png'
+                    elif image_path.lower().endswith('.jpg') or image_path.lower().endswith('.jpeg'):
+                        mime_type = 'image/jpeg'
+                    elif image_path.lower().endswith('.gif'):
+                        mime_type = 'image/gif'
+                    else:
+                        mime_type = 'image/jpeg'
+                    
+                    # Qwen-VL-Max API格式：data:image/png;base64,{base64_data}
+                    image_data = f"data:{mime_type};base64,{image_base64}"
+                    image_data_list.append(image_data)
+            except Exception as e:
+                print(f"图片处理失败 {image_path}: {e}")
+        
+        # 调用AI，传入图片数据
+        ai_response = call_qwen_api(messages, images=image_data_list if image_data_list else None)
         
         # 保存AI回复
         cursor.execute('''
