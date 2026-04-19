@@ -194,9 +194,6 @@ function renderHistoryReports() {
                 <p>${formattedDate}</p>
                 <span class="subject-tag">数学</span>
             </div>
-            <button class="btn-view" title="查看报告">
-                <i class="fas fa-eye"></i>
-            </button>
             <button class="btn-delete" title="删除报告">
                 <i class="fas fa-trash"></i>
             </button>
@@ -273,17 +270,15 @@ function handleHistoryListClick(e) {
     const reportId = historyItem.dataset.reportId;
     if (!reportId) return;
     
-    // 如果是查看按钮
-    if (e.target.closest('.btn-view')) {
-        // 跳转到该报告
-        window.location.href = `/report?reportId=${reportId}`;
-    }
-    
     // 如果是删除按钮
-    else if (e.target.closest('.btn-delete')) {
+    if (e.target.closest('.btn-delete')) {
         if (confirm('确定要删除这个报告吗？')) {
             deleteReport(reportId);
         }
+    } else {
+        // 原先的设计是点那个跳转按钮才能跳转，很不符合直觉
+        // 现在改成只要点击这个块，就能跳转到该报告
+        window.location.href = `/report?reportId=${reportId}`;
     }
 }
 

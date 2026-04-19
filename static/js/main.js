@@ -461,19 +461,14 @@ function handleResetClick() {
  * 处理"新建会话"按钮点击
  */
 async function handleNewSessionClick() {
-    const sessionName = prompt('请输入新会话名称:', `会话 ${AppState.sessions.length + 1}`);
-    if (sessionName) {
-        // 这里可以调用后端API创建新会话
-        const sessionId = 'session-' + Date.now();
-        const newSession = {
-            id: sessionId,
-            name: sessionName,
-            active: false
-        };
-        
-        AppState.sessions.push(newSession);
-        renderSessionList();
-    }
+    // 重构功能：切换到材料上传页面
+    // 如果当前是聊天页面，则隐藏它，显示上传页面
+    switchToUploadPage();
+    
+    // 可选：同时重置上传区域的状态（与重置按钮功能类似）
+    handleResetClick();
+    // 重新渲染会话列表，修复点击新建会话后，原先的显示的会话仍然高亮的bug
+    renderSessionList();
 }
 
 /**
@@ -850,6 +845,11 @@ async function loadSessionMaterials(sessionId) {
  * 切换到上传页面（新建会话）
  */
 function switchToUploadPage() {
+    // 把所有的session都设成 no active，使得高光消失
+    AppState.sessions.forEach(session => {
+        session.active = false;
+    });
+
     AppState.currentPage = APP_CONSTANTS.PAGE_UPLOAD;
     AppState.currentSession = null; // 清空当前会话
     AppState.chatHistory = []; // 清空聊天历史
