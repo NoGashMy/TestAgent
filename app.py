@@ -10,8 +10,10 @@
 """
 
 import os
+import re
 import json
 import sqlite3
+import logging
 from datetime import datetime
 from pathlib import Path
 from flask import Flask, render_template, request, jsonify, send_from_directory
@@ -19,6 +21,51 @@ import requests
 from werkzeug.utils import secure_filename
 
 from config import config, create_directories
+
+# ==================== 日志配置 ====================
+
+def setup_logging():
+    """配置日志系统"""
+    log_dir = Path(__file__).parent / 'log'
+    log_dir.mkdir(exist_ok=True)
+    
+    log_file = log_dir / f"test_agent_{datetime.now().strftime('%Y%m%d')}.log"
+    
+    # 配置根日志记录器
+    logger = logging.getLogger('test_agent')
+    logger.setLevel(logging.INFO)
+    
+    # 清除已有的处理器
+    logger.handlers.clear()
+    
+    # 文件处理器
+    file_handler = logging.FileHandler(log_file, encoding='utf-8')
+    file_handler.setLevel(logging.INFO)
+    file_formatter = logging.Formatter(
+        '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    )
+    file_handler.setFormatter(file_formatter)
+    
+    # 控制台处理器（仅INFO级别）
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(logging.INFO)
+    console_formatter = logging.Formatter(
+        '%(asctime)s - %(levelname)s - %(message)s'
+    )
+    console_handler.setFormatter(console_formatter)
+    
+    # 添加处理器
+    logger.addHandler(file_handler)
+    logger.addHandler(console_handler)
+    
+    return logger
+
+# 创建应用日志记录器
+logger = setup_logging()
+
+# 禁用Flask和Werkzeug的默认日志（防止它们写入我们的日志文件）
+logging.getLogger('werkzeug').setLevel(logging.WARNING)
+logging.getLogger('flask').setLevel(logging.WARNING)
 
 # ==================== 全局常量定义 ====================
 
@@ -68,6 +115,22 @@ AI_PROMPTS = {
 2. 错因分析：分析出错的具体原因
 3. 改进建议：提供针对性的学习建议
 4. 对话摘要：总结对话中的关键点
+
+报告的格式必须严格遵守以下结构：
+
+# 知识点分析
+（在这里详细分析错题涉及的知识点，解释相关概念和原理）
+
+# 错因分析
+（在这里分析学生出错的具体原因，基于学生与智能体的对话生成）
+
+# 改进建议
+（在这里提供针对性的学习建议，帮助学生改进，必须给出可执行的，具体的建议）
+
+# 对话摘要
+（在这里总结对话中的关键点，突出重要信息，可以摘抄部分对话原文，但不能将整个对话照抄）
+
+必须严格按照上述格式生成报告，确保每个部分内容清晰明确。
 
 请用专业但易懂的语言撰写报告，适合中学生理解。""",
 }
@@ -189,18 +252,21 @@ def extract_pdf_text(filepath):
             page_text = page.extract_text()
             if page_text:
                 text += page_text + "\n\n"
+        logger.info(f"PDF文件提取成功: {filepath}, 提取字符数: {len(text)}")
         return text.strip()
     except Exception as e:
-        print(f"PDF提取失败: {e}")
+        logger.error(f"PDF提取失败: {e}")
         return ""
 
 def read_text_file(filepath):
     """读取文本文件内容"""
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
-            return f.read()
+            content = f.read()
+            logger.info(f"文本文件读取成功: {filepath}, 字符数: {len(content)}")
+            return content
     except Exception as e:
-        print(f"文本文件读取失败: {e}")
+        logger.error(f"文本文件读取失败: {e}")
         return ""
 
 def get_session_materials_content(session_id):
@@ -217,6 +283,7 @@ def get_session_materials_content(session_id):
         conn.close()
         
         if not session_data:
+            logger.warning(f"获取会话材料内容失败: 会话不存在 - {session_id}")
             return None
         
         materials_content = {
@@ -233,7 +300,11 @@ def get_session_materials_content(session_id):
                     materials_content['paper'] = extract_pdf_text(paper_path)
                 elif paper_path.suffix.lower() == '.txt':
                     materials_content['paper'] = read_text_file(paper_path)
+                else:
+                    logger.info(f"试卷文件为图片格式，将在多模态中处理: {paper_path}")
                 # 图片文件将在多模态消息中处理
+            else:
+                logger.warning(f"试卷文件不存在: {paper_path}")
         
         # 处理答题情况
         if session_data['answer_info']:
@@ -242,14 +313,20 @@ def get_session_materials_content(session_id):
                 if answer_info_path.exists():
                     if answer_info_path.suffix.lower() == '.txt':
                         materials_content['answer_info'] = read_text_file(answer_info_path)
+                    else:
+                        logger.info(f"答题情况文件为图片格式，将在多模态中处理: {answer_info_path}")
+                else:
+                    logger.warning(f"答题情况文件不存在: {answer_info_path}")
             else:
                 # 直接文本
                 materials_content['answer_info'] = session_data['answer_info']
+                logger.info(f"答题情况为文本输入，字符数: {len(materials_content['answer_info'])}")
         
+        logger.info(f"成功获取会话材料内容: session_id={session_id}, paper_exists={bool(materials_content['paper'])}, answer_info_exists={bool(materials_content['answer_info'])}")
         return materials_content
         
     except Exception as e:
-        print(f"获取会话材料内容失败: {e}")
+        logger.error(f"获取会话材料内容失败: {e}")
         return None
 
 # ==================== AI服务工具函数 ====================
@@ -258,6 +335,7 @@ def call_qwen_api(messages, images=None):
     """调用Qwen-VL-Max API进行对话分析，支持多模态输入"""
     if not config.QWEN_API_KEY:
         # 如果没有API密钥，返回模拟响应
+        logger.info("使用模拟AI回复: 未配置API密钥")
         return "这是模拟的AI回复。要使用真实的AI分析，请在配置文件中设置QWEN_API_KEY。"
     
     try:
@@ -298,21 +376,49 @@ def call_qwen_api(messages, images=None):
             'messages': api_messages
         }
         
+        # 记录发送到API的消息结构
+        logger.info(f"调用Qwen-VL-Max API: model={config.QWEN_MODEL}, 消息数量={len(api_messages)}")
+        for i, msg in enumerate(api_messages):
+            logger.info(f"消息{i}: role={msg.get('role')}, 内容类型={'多模态' if isinstance(msg.get('content'), list) else '文本'}")
+            if isinstance(msg.get('content'), list):
+                for j, content in enumerate(msg.get('content')):
+                    if content.get('type') == 'text':
+                        logger.info(f"  文本内容{j}: {content.get('text', '')[:100]}...")
+                    else:
+                        logger.info(f"  图片内容{j}: {content.get('image_url', {}).get('url', '')[:50]}...")
+            else:
+                logger.info(f"  文本内容: {msg.get('content', '')[:100]}...")
+        
+        if images:
+            logger.info(f"发送多模态请求: 包含{len(images)}张图片")
+        
         response = requests.post(
             f"{config.QWEN_API_BASE}/chat/completions",
             headers=headers,
             json=data,
-            timeout=30
+            timeout=300
         )
+        
+        logger.info(f"API响应状态码: {response.status_code}")
         
         if response.status_code == 200:
             result = response.json()
-            return result.get('choices', [{}])[0].get('message', {}).get('content', '')
+            ai_response = result.get('choices', [{}])[0].get('message', {}).get('content', '')
+            logger.info(f"AI回复成功: {ai_response[:100]}...")
+            
+            # 记录完整的模型思考过程（API返回的完整响应）
+            logger.info(f"完整API响应: {json.dumps(result, ensure_ascii=False)[:500]}...")
+            
+            return ai_response
         else:
-            return f"API调用失败: {response.status_code} - {response.text}"
+            error_msg = f"API调用失败: {response.status_code} - {response.text}"
+            logger.error(error_msg)
+            return error_msg
     
     except Exception as e:
-        return f"AI服务错误: {str(e)}"
+        error_msg = f"AI服务错误: {str(e)}"
+        logger.error(error_msg)
+        return error_msg
 
 def get_session_messages(session_id):
     """获取指定会话的所有消息"""
@@ -344,6 +450,7 @@ def get_session_files(session_id):
         conn.close()
         
         if not session_data:
+            logger.info(f"获取会话文件: 会话不存在 - {session_id}")
             return []
         
         image_files = []
@@ -353,17 +460,24 @@ def get_session_files(session_id):
             answer_sheet_path = config.UPLOAD_FOLDER / session_data['answer_sheet_file']
             if answer_sheet_path.exists() and answer_sheet_path.suffix.lower() in ['.jpg', '.jpeg', '.png', '.gif']:
                 image_files.append(str(answer_sheet_path))
+                logger.info(f"找到答题卡图片: {answer_sheet_path}")
+            else:
+                logger.info(f"答题卡文件不存在或不是图片格式: {answer_sheet_path}")
         
         # 检查答题情况图片
         if session_data['answer_info'] and session_data['answer_info'].startswith('answer_info_'):
             answer_info_path = config.UPLOAD_FOLDER / session_data['answer_info']
             if answer_info_path.exists() and answer_info_path.suffix.lower() in ['.jpg', '.jpeg', '.png', '.gif']:
                 image_files.append(str(answer_info_path))
+                logger.info(f"找到答题情况图片: {answer_info_path}")
+            else:
+                logger.info(f"答题情况文件不存在或不是图片格式: {answer_info_path}")
         
+        logger.info(f"获取会话文件成功: session_id={session_id}, 找到{len(image_files)}个图片文件")
         return image_files
         
     except Exception as e:
-        print(f"获取会话文件失败: {e}")
+        logger.error(f"获取会话文件失败: {e}")
         return []
 
 # ==================== API路由定义 ====================
@@ -442,44 +556,58 @@ def upload_file():
 def chat():
     """对话接口 - 向AI发送消息并获取回复，支持多模态文件分析"""
     try:
+        logger.info(f"=== 开始处理对话请求 ===")
         data = request.json
         session_id = data.get('sessionId')
         message = data.get('message')
         
+        logger.info(f"接收对话请求: session_id={session_id}, message={message[:50]}...")
+        
         if not session_id or not message:
+            logger.warning(f"缺少必要参数: session_id={session_id}, message_exists={bool(message)}")
             return jsonify({
                 'success': False,
                 'message': API_MESSAGES['MISSING_PARAMS']
             }), 400
         
         # 获取会话材料内容
+        logger.info(f"获取会话材料内容: session_id={session_id}")
         materials_content = get_session_materials_content(session_id)
         
         # 获取图片文件
+        logger.info(f"获取会话图片文件: session_id={session_id}")
         image_files = get_session_files(session_id)
         
         # 构建增强的用户消息，包含材料内容
         enhanced_message = message
         
         if materials_content:
+            logger.info(f"找到材料内容: paper_exists={bool(materials_content['paper'])}, answer_info_exists={bool(materials_content['answer_info'])}")
+            
             # 添加试卷文本内容
             if materials_content['paper']:
+                logger.info(f"添加试卷文本内容，字符数: {len(materials_content['paper'])}")
                 enhanced_message = f"【试卷内容】\n{materials_content['paper']}\n\n【我的问题】{message}"
             
             # 添加答题情况文本内容
             if materials_content['answer_info']:
+                logger.info(f"添加答题情况文本内容，字符数: {len(materials_content['answer_info'])}")
                 enhanced_message = f"{enhanced_message}\n\n【答题情况】\n{materials_content['answer_info']}"
+        else:
+            logger.info("未找到材料内容")
         
         # 保存用户消息（保存原始消息，不是增强后的）
         conn = get_db_connection()
         cursor = conn.cursor()
         
+        logger.info(f"保存用户消息到数据库: session_id={session_id}, message={message[:50]}...")
         cursor.execute('''
             INSERT INTO messages (session_id, role, content)
             VALUES (?, ?, ?)
         ''', (session_id, 'user', message))
         
         # 获取最近的会话历史
+        logger.info(f"获取会话历史: session_id={session_id}")
         cursor.execute('''
             SELECT role, content FROM messages 
             WHERE session_id = ? 
@@ -488,26 +616,36 @@ def chat():
         ''', (session_id,))
         
         history = cursor.fetchall()
+        logger.info(f"获取到{len(history)}条历史消息")
         
         # 构建AI消息
         messages = [{'role': 'system', 'content': AI_PROMPTS['SYSTEM']}]
-        for msg in history:
+        logger.info("添加系统提示词到消息列表")
+        
+        for i, msg in enumerate(history):
+            logger.info(f"处理历史消息{i}: role={msg['role']}, content={msg['content'][:50]}...")
             # 对于最新的用户消息，使用增强版本
             if msg['role'] == 'user' and msg['content'] == message:
                 messages.append({
                     'role': 'user',
                     'content': enhanced_message
                 })
+                logger.info(f"使用增强消息替换原始用户消息，增强消息长度: {len(enhanced_message)}")
             else:
                 messages.append({
                     'role': 'assistant' if msg['role'] == 'assistant' else 'user',
                     'content': msg['content']
                 })
         
+        logger.info(f"构建完成的消息列表: {len(messages)}条消息")
+        
         # 处理图片文件为base64编码
         image_data_list = []
-        for image_path in image_files:
+        logger.info(f"开始处理图片文件: {len(image_files)}个文件")
+        
+        for j, image_path in enumerate(image_files):
             try:
+                logger.info(f"处理图片文件{j+1}/{len(image_files)}: {image_path}")
                 # 读取图片文件并转换为base64
                 import base64
                 with open(image_path, 'rb') as image_file:
@@ -527,13 +665,19 @@ def chat():
                     # Qwen-VL-Max API格式：data:image/png;base64,{base64_data}
                     image_data = f"data:{mime_type};base64,{image_base64}"
                     image_data_list.append(image_data)
+                    logger.info(f"图片处理成功: {image_path}, base64长度: {len(image_data)}")
             except Exception as e:
-                print(f"图片处理失败 {image_path}: {e}")
+                logger.error(f"图片处理失败 {image_path}: {e}")
+        
+        logger.info(f"图片处理完成: 成功{len(image_data_list)}个，失败{len(image_files)-len(image_data_list)}个")
         
         # 调用AI，传入图片数据
+        logger.info("开始调用Qwen-VL-Max API...")
         ai_response = call_qwen_api(messages, images=image_data_list if image_data_list else None)
+        logger.info(f"AI回复接收完成，字符数: {len(ai_response)}")
         
         # 保存AI回复
+        logger.info(f"保存AI回复到数据库: session_id={session_id}, response={ai_response[:50]}...")
         cursor.execute('''
             INSERT INTO messages (session_id, role, content)
             VALUES (?, ?, ?)
@@ -541,6 +685,9 @@ def chat():
         
         conn.commit()
         conn.close()
+        logger.info(f"数据库提交完成，关闭连接")
+        
+        logger.info(f"=== 对话处理完成 ===")
         
         return jsonify({
             'success': True,
@@ -552,6 +699,7 @@ def chat():
         })
     
     except Exception as e:
+        logger.error(f"对话处理异常: {e}", exc_info=True)
         return jsonify({
             'success': False,
             'message': API_MESSAGES['CHAT_FAILED'].format(str(e))
@@ -561,55 +709,107 @@ def chat():
 def generate_report():
     """生成报告接口 - 根据会话内容生成结构化报告"""
     try:
+        logger.info(f"=== 开始生成报告 ===")
         data = request.json
         session_id = data.get('sessionId')
         
+        logger.info(f"生成报告请求: session_id={session_id}")
+        
         if not session_id:
+            logger.warning(f"缺少必要参数: session_id={session_id}")
             return jsonify({
                 'success': False,
                 'message': API_MESSAGES['MISSING_PARAMS']
             }), 400
         
-        # 获取会话消息
-        messages = get_session_messages(session_id)
+        # 直接使用数据库查询获取会话消息（避免函数名冲突问题）
+        logger.info(f"从数据库获取会话消息: session_id={session_id}")
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            'SELECT role, content, timestamp FROM messages WHERE session_id = ? ORDER BY timestamp',
+            (session_id,)
+        )
+        db_messages = cursor.fetchall()
+        conn.close()
+        
+        # 转换为与之前兼容的格式
+        messages = [
+            {'role': msg['role'], 'content': msg['content'], 'timestamp': msg['timestamp']}
+            for msg in db_messages
+        ]
+        
+        logger.info(f"获取到{len(messages)}条会话消息")
+        
+        if not messages:
+            logger.warning(f"会话中没有消息: session_id={session_id}")
+            return jsonify({
+                'success': False,
+                'message': '会话中没有对话历史，无法生成报告'
+            }), 400
         
         # 构建报告生成提示词
+        recent_messages = messages[-10:]  # 使用最近10条消息
         conversation_text = "\n".join([
-            f"{msg['role']}: {msg['content']}" for msg in messages[-10:]
+            f"{msg['role']}: {msg['content']}" for msg in recent_messages
         ])
+        
+        logger.info(f"构建对话历史，字符数: {len(conversation_text)}")
         full_prompt = f"{AI_PROMPTS['REPORT']}\n\n对话历史：\n{conversation_text}"
         
+        logger.info("开始调用AI生成报告...")
         # 调用AI生成报告
         report_content = call_qwen_api([{'role': 'user', 'content': full_prompt}])
+        logger.info(f"AI报告生成完成，字符数: {len(report_content)}")
         
         # 解析报告内容
         sections = {key: '待分析' for key in REPORT_SECTIONS.keys()}
-        sections['conversation_summary'] = conversation_text[:500] + '...' if len(conversation_text) > 500 else conversation_text
         
-        # 尝试从AI回复中提取各部分
-        lines = report_content.split('\n')
-        current_section = None
-        for line in lines:
-            line_lower = line.lower()
-            if '知识点' in line_lower:
-                current_section = 'knowledge_analysis'
-                sections[current_section] = line
-            elif '错因' in line_lower or '原因' in line_lower:
-                current_section = 'error_analysis'
-                sections[current_section] = line
-            elif '改进' in line_lower or '建议' in line_lower:
-                current_section = 'improvement_suggestions'
-                sections[current_section] = line
-            elif current_section and line.strip():
-                sections[current_section] += '\n' + line
+        # # 尝试从AI回复中提取各部分
+        # lines = report_content.split('\n')
+        # current_section = None
+        # for line in lines:
+        #     line_lower = line.lower()
+        #     if '知识点' in line_lower:
+        #         current_section = 'knowledge_analysis'
+        #         sections[current_section] = line
+        #     elif '错因' in line_lower or '原因' in line_lower:
+        #         current_section = 'error_analysis'
+        #         sections[current_section] = line
+        #     elif '改进' in line_lower or '建议' in line_lower:
+        #         current_section = 'improvement_suggestions'
+        #         sections[current_section] = line
+        #     elif '对话' in line_lower or '摘要' in line_lower:
+        #         current_section = 'conversation_summary'
+        #         sections[current_section] = line
+        #     elif current_section and line.strip():
+        #         sections[current_section] += '\n' + line
+
+        # 我们老式的正则匹配完全超越了先进的逐行对比
+        # 之前的AI生成格式就是无\n的，但现在规范了结构后，有了
+        # 所以上面注释的这套没法用了，但因为格式规范，所以可以用正则匹配了
+        match_string = r'# 知识点分析\s*(.*?)\s*# 错因分析\s*(.*?)\s*# 改进建议\s*(.*?)\s*# 对话摘要\s*(.*)'
+        match = re.search(match_string, report_content, re.DOTALL)
+        if match and len(match.groups()) == 4:
+            sections['knowledge_analysis'] = match.group(1).strip()
+            sections['error_analysis'] = match.group(2).strip()
+            sections['improvement_suggestions'] = match.group(3).strip()
+            sections['conversation_summary'] = match.group(4).strip()
+            logger.info("成功从AI回复中提取报告各部分内容")
+        else:
+            logger.warning("未能从AI回复中提取报告内容，使用默认占位文本")
+            sections['conversation_summary'] = conversation_text[:500] + '...' if len(
+                conversation_text) > 500 else conversation_text
         
         # 生成报告ID
         report_id = f"report_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        logger.info(f"生成报告ID: {report_id}")
         
         # 保存报告到数据库
         conn = get_db_connection()
         cursor = conn.cursor()
         
+        logger.info(f"保存报告到数据库: report_id={report_id}, session_id={session_id}")
         cursor.execute('''
             INSERT INTO reports (id, session_id, knowledge_analysis, error_analysis, improvement_suggestions, conversation_summary)
             VALUES (?, ?, ?, ?, ?, ?)
@@ -624,6 +824,9 @@ def generate_report():
         
         conn.commit()
         conn.close()
+        logger.info(f"报告保存完成")
+        
+        logger.info(f"=== 报告生成完成 ===")
         
         return jsonify({
             'success': True,
@@ -636,6 +839,7 @@ def generate_report():
         })
     
     except Exception as e:
+        logger.error(f"生成报告异常: {e}", exc_info=True)
         return jsonify({
             'success': False,
             'message': API_MESSAGES['REPORT_GENERATE_FAILED'].format(str(e))
