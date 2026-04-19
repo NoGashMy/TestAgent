@@ -567,6 +567,88 @@ function handleClearChat() {
 }
 
 /**
+ * 处理删除会话
+ * @param {string} sessionId - 会话ID
+ */
+async function handleDeleteSession(sessionId) {
+    if (!confirm('确定要删除这个会话吗？这将删除所有相关的聊天记录。')) {
+        return;
+    }
+    
+    try {
+        const response = await fetch(`/delete_session/${sessionId}`, {
+            method: 'DELETE'
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            // 从状态中移除会话
+            AppState.sessions = AppState.sessions.filter(session => session.id !== sessionId);
+            
+            // 如果删除的是当前会话，重置状态
+            if (AppState.currentSession === sessionId) {
+                AppState.currentSession = null;
+                AppState.chatHistory = [];
+                switchToUploadPage();
+            }
+            
+            // 重新渲染会话列表
+            renderSessionList();
+            alert('会话删除成功');
+        } else {
+            throw new Error(result.message);
+        }
+    } catch (error) {
+        console.error('删除会话失败:', error);
+        alert(`删除会话失败: ${error.message}`);
+    }
+}
+
+/**
+ * 处理重命名会话
+ * @param {string} sessionId - 会话ID
+ */
+async function handleRenameSession(sessionId) {
+    const currentSession = AppState.sessions.find(s => s.id === sessionId);
+    if (!currentSession) return;
+    
+    const newName = prompt('请输入新的会话名称:', currentSession.name);
+    if (!newName || newName.trim() === '') return;
+    
+    try {
+        const response = await fetch(`/rename_session/${sessionId}`, {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                newName: newName.trim()
+            })
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            // 更新状态中的会话名称
+            const session = AppState.sessions.find(s => s.id === sessionId);
+            if (session) {
+                session.name = newName.trim();
+            }
+            
+            // 重新渲染会话列表
+            renderSessionList();
+            alert('会话重命名成功');
+        } else {
+            throw new Error(result.message);
+        }
+    } catch (error) {
+        console.error('重命名会话失败:', error);
+        alert(`重命名会话失败: ${error.message}`);
+    }
+}
+
+/**
  * 处理会话列表点击事件
  * @param {Event} e - 事件对象
  */
@@ -577,7 +659,21 @@ function handleSessionListClick(e) {
     const sessionId = sessionItem.dataset.sessionId;
     if (!sessionId) return;
     
-    // 切换到指定会话（修复bug：必须切换到聊天界面）
+    // 检查点击的是否是重命名按钮
+    if (e.target.closest('.btn-rename')) {
+        e.stopPropagation();
+        handleRenameSession(sessionId);
+        return;
+    }
+    
+    // 检查点击的是否是删除按钮
+    if (e.target.closest('.btn-delete')) {
+        e.stopPropagation();
+        handleDeleteSession(sessionId);
+        return;
+    }
+    
+    // 否则切换到指定会话（修复bug：必须切换到聊天界面）
     switchToSession(sessionId);
 }
 

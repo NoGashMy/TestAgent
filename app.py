@@ -80,11 +80,16 @@ API_MESSAGES = {
     'REPORT_DETAIL_SUCCESS': '获取报告详情成功',
     'SESSION_MESSAGES_SUCCESS': '获取会话消息成功',
     'SESSION_MATERIALS_SUCCESS': '获取会话材料成功',
+    'SESSION_DELETE_SUCCESS': '删除会话成功',
+    'SESSION_RENAME_SUCCESS': '重命名会话成功',
+    'REPORT_DELETE_SUCCESS': '删除报告成功',
     
     # 错误消息模板
     'MISSING_PARAMS': '缺少必要参数',
     'SESSION_NOT_FOUND': '会话不存在',
     'REPORT_NOT_FOUND': '报告不存在',
+    'DELETE_FAILED': '删除失败: {}',
+    'RENAME_FAILED': '重命名失败: {}',
     'UPLOAD_FAILED': '上传失败: {}',
     'CHAT_FAILED': '对话失败: {}',
     'REPORT_GENERATE_FAILED': '报告生成失败: {}',
@@ -1075,6 +1080,147 @@ def get_session_materials(session_id):
         return jsonify({
             'success': False,
             'message': API_MESSAGES['SESSION_MATERIALS_FAILED'].format(str(e))
+        }), 500
+
+@app.route('/delete_session/<session_id>', methods=['DELETE'])
+def delete_session(session_id):
+    """删除会话接口"""
+    try:
+        logger.info(f"删除会话请求: session_id={session_id}")
+        
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        # 验证会话是否存在
+        cursor.execute('SELECT id FROM sessions WHERE id = ?', (session_id,))
+        if not cursor.fetchone():
+            logger.warning(f"删除会话失败: 会话不存在 - {session_id}")
+            return jsonify({
+                'success': False,
+                'message': API_MESSAGES['SESSION_NOT_FOUND']
+            }), 404
+        
+        # 先删除关联的消息
+        logger.info(f"删除会话相关消息: session_id={session_id}")
+        cursor.execute('DELETE FROM messages WHERE session_id = ?', (session_id,))
+        
+        # 删除会话
+        logger.info(f"删除会话: session_id={session_id}")
+        cursor.execute('DELETE FROM sessions WHERE id = ?', (session_id,))
+        
+        conn.commit()
+        conn.close()
+        
+        logger.info(f"会话删除成功: session_id={session_id}")
+        
+        return jsonify({
+            'success': True,
+            'message': API_MESSAGES['SESSION_DELETE_SUCCESS'],
+            'data': {
+                'sessionId': session_id
+            }
+        })
+    
+    except Exception as e:
+        logger.error(f"删除会话异常: {e}", exc_info=True)
+        return jsonify({
+            'success': False,
+            'message': API_MESSAGES['DELETE_FAILED'].format(str(e))
+        }), 500
+
+@app.route('/rename_session/<session_id>', methods=['PUT'])
+def rename_session(session_id):
+    """重命名会话接口"""
+    try:
+        logger.info(f"重命名会话请求: session_id={session_id}")
+        
+        data = request.json
+        new_name = data.get('newName')
+        
+        if not new_name:
+            logger.warning(f"重命名会话失败: 缺少新名称 - session_id={session_id}")
+            return jsonify({
+                'success': False,
+                'message': API_MESSAGES['MISSING_PARAMS']
+            }), 400
+        
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        # 验证会话是否存在
+        cursor.execute('SELECT id FROM sessions WHERE id = ?', (session_id,))
+        if not cursor.fetchone():
+            logger.warning(f"重命名会话失败: 会话不存在 - {session_id}")
+            return jsonify({
+                'success': False,
+                'message': API_MESSAGES['SESSION_NOT_FOUND']
+            }), 404
+        
+        # 更新会话名称
+        logger.info(f"更新会话名称: session_id={session_id}, new_name={new_name}")
+        cursor.execute('UPDATE sessions SET name = ? WHERE id = ?', (new_name, session_id))
+        
+        conn.commit()
+        conn.close()
+        
+        logger.info(f"会话重命名成功: session_id={session_id}, new_name={new_name}")
+        
+        return jsonify({
+            'success': True,
+            'message': API_MESSAGES['SESSION_RENAME_SUCCESS'],
+            'data': {
+                'sessionId': session_id,
+                'newName': new_name
+            }
+        })
+    
+    except Exception as e:
+        logger.error(f"重命名会话异常: {e}", exc_info=True)
+        return jsonify({
+            'success': False,
+            'message': API_MESSAGES['RENAME_FAILED'].format(str(e))
+        }), 500
+
+@app.route('/delete_report/<report_id>', methods=['DELETE'])
+def delete_report(report_id):
+    """删除报告接口"""
+    try:
+        logger.info(f"删除报告请求: report_id={report_id}")
+        
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        
+        # 验证报告是否存在
+        cursor.execute('SELECT id FROM reports WHERE id = ?', (report_id,))
+        if not cursor.fetchone():
+            logger.warning(f"删除报告失败: 报告不存在 - {report_id}")
+            return jsonify({
+                'success': False,
+                'message': API_MESSAGES['REPORT_NOT_FOUND']
+            }), 404
+        
+        # 删除报告
+        logger.info(f"删除报告: report_id={report_id}")
+        cursor.execute('DELETE FROM reports WHERE id = ?', (report_id,))
+        
+        conn.commit()
+        conn.close()
+        
+        logger.info(f"报告删除成功: report_id={report_id}")
+        
+        return jsonify({
+            'success': True,
+            'message': API_MESSAGES['REPORT_DELETE_SUCCESS'],
+            'data': {
+                'reportId': report_id
+            }
+        })
+    
+    except Exception as e:
+        logger.error(f"删除报告异常: {e}", exc_info=True)
+        return jsonify({
+            'success': False,
+            'message': API_MESSAGES['DELETE_FAILED'].format(str(e))
         }), 500
 
 @app.route('/static/uploads/<filename>')

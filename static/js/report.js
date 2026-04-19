@@ -290,18 +290,31 @@ function handleHistoryListClick(e) {
 // 删除报告
 async function deleteReport(reportId) {
     try {
-        // 这里可以调用后端API删除报告
-        // 暂时只是前端删除
-        ReportState.historyReports = ReportState.historyReports.filter(r => r.id !== reportId);
-        renderHistoryReports();
+        // 调用后端API删除报告
+        const response = await fetch(`/delete_report/${reportId}`, {
+            method: 'DELETE'
+        });
         
-        // 如果删除的是当前查看的报告，重定向到首页
-        if (reportId === ReportState.currentReportId) {
-            window.location.href = '/';
+        const result = await response.json();
+        
+        if (result.success) {
+            // 从状态中移除报告
+            ReportState.historyReports = ReportState.historyReports.filter(r => r.id !== reportId);
+            renderHistoryReports();
+            
+            // 如果删除的是当前查看的报告，重定向到首页
+            if (reportId === ReportState.currentReportId) {
+                alert('报告删除成功，正在返回首页...');
+                window.location.href = '/';
+            } else {
+                alert('报告删除成功');
+            }
+        } else {
+            throw new Error(result.message);
         }
     } catch (error) {
         console.error('删除报告失败:', error);
-        alert('删除报告失败，请重试');
+        alert(`删除报告失败: ${error.message}`);
     }
 }
 
