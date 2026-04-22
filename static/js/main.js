@@ -1146,12 +1146,18 @@ function renderChatMessages() {
         const avatarIcon = message.type === APP_CONSTANTS.MESSAGE_TYPE_AI ? 'fa-robot' : 'fa-user';
         const avatarColor = message.type === APP_CONSTANTS.MESSAGE_TYPE_AI ? APP_CONSTANTS.COLORS.AI_AVATAR : APP_CONSTANTS.COLORS.USER_AVATAR;
         
+        // 加上markdown格式支持
+        // const markdownContent = marked.parse(message.content).replace(/\n/g, '<br>'); 
+        // 不要再加<br>了，markdown处理库已经帮我们处理过了
+        // 再加的话会显示出问题
+        const markdownContent = marked.parse(message.content);
+
         messageEl.innerHTML = `
             <div class="message-avatar" style="background-color: ${avatarColor};">
                 <i class="fas ${avatarIcon}"></i>
             </div>
             <div class="message-content">
-                <p>${message.content.replace(/\n/g, '<br>')}</p>
+                <p>${markdownContent}</p>
                 ${message.timestamp ? `<p class="message-time" style="font-size: 0.8rem; color: #999; margin-top: 0.5rem; text-align: right;">${message.timestamp}</p>` : ''}
             </div>
         `;

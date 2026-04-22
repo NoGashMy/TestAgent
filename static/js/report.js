@@ -139,11 +139,16 @@ function renderReportData() {
 // 格式化报告内容
 function formatReportContent(content) {
     if (!content) return '';
+
+    // 加上markdown格式支持
+    // 不得不说AI把这个格式化抽象出来太棒了
+    const markdownContent = marked.parse(content); 
     
+    return markdownContent;
     // 将换行符转换为HTML换行
-    return content.replace(/\n/g, '<br>')
-                  .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-                  .replace(/\*(.*?)\*/g, '<em>$1</em>');
+    // return markdownContent.replace(/\n/g, '<br>')
+    //                 .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+    //                 .replace(/\*(.*?)\*/g, '<em>$1</em>');
 }
 
 // 加载历史报告列表

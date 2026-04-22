@@ -182,6 +182,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS sessions (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
+            subject TEXT DEFAULT '全部',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             paper_file TEXT,
             answer_sheet_file TEXT,
@@ -336,13 +337,81 @@ def get_session_materials_content(session_id):
 
 # ==================== AI服务工具函数 ====================
 
+def should_include_textbook(message):
+    """判断是否需要调取教材内容 - 基于关键词检测"""
+    keywords = ['教材', '教科书', '知识点']
+    message_lower = message.lower()
+    return any(keyword in message_lower for keyword in keywords)
+
+def load_textbook_content(subject):
+    """加载指定学科的教材内容"""
+    try:
+        if subject == '全部':
+            # 加载所有学科的教材
+            all_content = []
+            for subject_name, textbook_files in config.SUBJECT_TEXTBOOKS.items():
+                for textbook_file in textbook_files:
+                    textbook_path = config.KNOWLEDGE_DIR / textbook_file
+                    if textbook_path.exists():
+                        content = read_text_file(textbook_path)
+                        all_content.append(f"=== {subject_name}教材内容 ===\n{content}")
+                    else:
+                        logger.warning(f"教材文件不存在: {textbook_path}")
+            
+            if all_content:
+                return "\n\n".join(all_content)
+            else:
+                logger.warning("未找到任何教材内容")
+                return ""
+        elif subject in config.SUBJECT_TEXTBOOKS:
+            # 加载指定学科的教材
+            textbook_contents = []
+            for textbook_file in config.SUBJECT_TEXTBOOKS[subject]:
+                textbook_path = config.KNOWLEDGE_DIR / textbook_file
+                if textbook_path.exists():
+                    content = read_text_file(textbook_path)
+                    textbook_contents.append(content)
+                    logger.info(f"加载教材文件: {textbook_path}, 字符数: {len(content)}")
+                else:
+                    logger.warning(f"教材文件不存在: {textbook_path}")
+            
+            if textbook_contents:
+                return "\n\n".join(textbook_contents)
+            else:
+                logger.warning(f"未找到{subject}学科的教材内容")
+                return ""
+        else:
+            logger.warning(f"未知学科: {subject}")
+            return ""
+    except Exception as e:
+        logger.error(f"加载教材内容失败: {e}")
+        return ""
+
+def get_session_subject(session_id):
+    """获取会话的学科信息"""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute('SELECT subject FROM sessions WHERE id = ?', (session_id,))
+        result = cursor.fetchone()
+        conn.close()
+        
+        if result and result['subject']:
+            return result['subject']
+        else:
+            logger.info(f"会话{session_id}未设置学科，使用默认值'全部'")
+            return '全部'
+    except Exception as e:
+        logger.error(f"获取会话学科失败: {e}")
+        return '全部'
+
 def call_qwen_api(messages, images=None):
     """调用Qwen-VL-Max API进行对话分析，支持多模态输入"""
     if not config.QWEN_API_KEY:
         # 如果没有API密钥，返回模拟响应
         logger.info("使用模拟AI回复: 未配置API密钥")
         return "这是模拟的AI回复。要使用真实的AI分析，请在配置文件中设置QWEN_API_KEY。"
-    
+
     try:
         headers = {
             'Authorization': f'Bearer {config.QWEN_API_KEY}',
@@ -509,6 +578,7 @@ def upload_file():
         answer_sheet_file = request.files.get('answerSheet')
         answer_info_file = request.files.get('answerInfo')
         answer_info_text = request.form.get('answerInfoText')
+        subject = request.form.get('subject', '全部')
         
         paper_filename = save_file(paper_file, 'paper') if paper_file else None
         answer_sheet_filename = save_file(answer_sheet_file, 'answer_sheet') if answer_sheet_file else None
@@ -519,11 +589,12 @@ def upload_file():
         cursor = conn.cursor()
         
         cursor.execute('''
-            INSERT INTO sessions (id, name, paper_file, answer_sheet_file, answer_info)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO sessions (id, name, subject, paper_file, answer_sheet_file, answer_info)
+            VALUES (?, ?, ?, ?, ?, ?)
         ''', (
             session_id,
             f"会话 {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+            subject,
             paper_filename,
             answer_sheet_filename,
             answer_info_text or (answer_info_filename if answer_info_filename else None)
@@ -600,6 +671,21 @@ def chat():
                 enhanced_message = f"{enhanced_message}\n\n【答题情况】\n{materials_content['answer_info']}"
         else:
             logger.info("未找到材料内容")
+
+
+        # 检查是否需要添加教材内容
+        if should_include_textbook(message):
+            logger.info("检测到教材关键词，准备添加教材内容")
+            subject = get_session_subject(session_id)
+            textbook_content = load_textbook_content(subject)
+            if textbook_content:
+                logger.info(f"成功加载教材内容，字符数: {len(textbook_content)}")
+                # 将教材内容添加到增强消息中
+                enhanced_message = f"{enhanced_message}\n\n【教材参考内容】\n{textbook_content}"
+            else:
+                logger.info("未找到相关教材内容")
+        else:
+            logger.info("未检测到教材关键词，跳过教材内容")
         
         # 保存用户消息（保存原始消息，不是增强后的）
         conn = get_db_connection()
@@ -675,7 +761,7 @@ def chat():
                 logger.error(f"图片处理失败 {image_path}: {e}")
         
         logger.info(f"图片处理完成: 成功{len(image_data_list)}个，失败{len(image_files)-len(image_data_list)}个")
-        
+
         # 调用AI，传入图片数据
         logger.info("开始调用Qwen-VL-Max API...")
         ai_response = call_qwen_api(messages, images=image_data_list if image_data_list else None)
@@ -771,28 +857,9 @@ def generate_report():
         sections = {key: '待分析' for key in REPORT_SECTIONS.keys()}
         
         # # 尝试从AI回复中提取各部分
-        # lines = report_content.split('\n')
-        # current_section = None
-        # for line in lines:
-        #     line_lower = line.lower()
-        #     if '知识点' in line_lower:
-        #         current_section = 'knowledge_analysis'
-        #         sections[current_section] = line
-        #     elif '错因' in line_lower or '原因' in line_lower:
-        #         current_section = 'error_analysis'
-        #         sections[current_section] = line
-        #     elif '改进' in line_lower or '建议' in line_lower:
-        #         current_section = 'improvement_suggestions'
-        #         sections[current_section] = line
-        #     elif '对话' in line_lower or '摘要' in line_lower:
-        #         current_section = 'conversation_summary'
-        #         sections[current_section] = line
-        #     elif current_section and line.strip():
-        #         sections[current_section] += '\n' + line
-
         # 我们老式的正则匹配完全超越了先进的逐行对比
         # 之前的AI生成格式就是无\n的，但现在规范了结构后，有了
-        # 所以上面注释的这套没法用了，但因为格式规范，所以可以用正则匹配了
+        # 所以原先靠\n分割的那套没法用了，但因为格式规范，所以可以用正则匹配了
         match_string = r'# 知识点分析\s*(.*?)\s*# 错因分析\s*(.*?)\s*# 改进建议\s*(.*?)\s*# 对话摘要\s*(.*)'
         match = re.search(match_string, report_content, re.DOTALL)
         if match and len(match.groups()) == 4:

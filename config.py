@@ -28,10 +28,16 @@ class Config:
     # AI配置
     QWEN_API_KEY = os.environ.get('QWEN_API_KEY') or ''
     QWEN_API_BASE = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
-    QWEN_MODEL = 'qwen3-vl-plus'
+    QWEN_MODEL = 'qwen3-vl-flash'
     
     # 知识库路径
     KNOWLEDGE_DIR = BASE_DIR / 'knowledge'
+    
+    # 学科-教材文件映射表
+    # 格式: {'学科名称': ['教材文件1.md', '教材文件2.md', ...]}
+    SUBJECT_TEXTBOOKS = {
+        '化学': ['MinerU_markdown_鲁科版_选必3_2046824535412764672.md']
+    }
 
 # 创建必要目录
 def create_directories():
