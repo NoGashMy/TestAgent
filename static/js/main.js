@@ -480,6 +480,70 @@ async function handleGenerateReportClick() {
         return;
     }
     
+    // 显示"正在生成"弹窗
+    const modalId = 'generating-modal-' + Date.now();
+    const modalHtml = `
+        <div id="${modalId}" class="generating-modal" style="
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 9999;
+        ">
+            <div style="
+                background-color: white;
+                padding: 2rem;
+                border-radius: 10px;
+                text-align: center;
+                box-shadow: 0 5px 20px rgba(0, 0, 0, 0.2);
+                max-width: 400px;
+                width: 90%;
+            ">
+                <div style="margin-bottom: 1rem;">
+                    <i class="fas fa-spinner fa-spin" style="font-size: 2.5rem; color: #4a6fa5;"></i>
+                </div>
+                <h3 style="margin-bottom: 0.5rem; color: #333;">正在生成报告</h3>
+                <p style="color: #666; margin-bottom: 1.5rem;">请稍候，这可能需要一些时间...</p>
+                <div style="
+                    height: 4px;
+                    background-color: #f0f4f8;
+                    border-radius: 2px;
+                    overflow: hidden;
+                    margin-bottom: 0.5rem;
+                ">
+                    <div style="
+                        height: 100%;
+                        background-color: #4a6fa5;
+                        width: 0%;
+                        animation: progress 2s infinite ease-in-out;
+                    "></div>
+                </div>
+                <p style="font-size: 0.8rem; color: #999;">正在分析对话历史和材料内容</p>
+            </div>
+        </div>
+    `;
+    
+    // 添加CSS动画
+    const style = document.createElement('style');
+    style.textContent = `
+        @keyframes progress {
+            0% { transform: translateX(-100%); width: 20%; }
+            50% { transform: translateX(0%); width: 50%; }
+            100% { transform: translateX(100%); width: 20%; }
+        }
+    `;
+    document.head.appendChild(style);
+    
+    // 插入弹窗到页面
+    const modalContainer = document.createElement('div');
+    modalContainer.innerHTML = modalHtml;
+    document.body.appendChild(modalContainer);
+    
     try {
         const response = await fetch('/generate_report', {
             method: 'POST',
@@ -493,6 +557,15 @@ async function handleGenerateReportClick() {
         
         const result = await response.json();
         
+        // 移除弹窗
+        const modal = document.getElementById(modalId);
+        if (modal) {
+            modal.remove();
+        }
+        if (style.parentNode) {
+            style.remove();
+        }
+        
         if (result.success) {
             // 跳转到报告页面，传递报告ID
             window.location.href = `/report?reportId=${result.data.reportId}`;
@@ -501,6 +574,16 @@ async function handleGenerateReportClick() {
         }
     } catch (error) {
         console.error('生成报告失败:', error);
+        
+        // 移除弹窗
+        const modal = document.getElementById(modalId);
+        if (modal) {
+            modal.remove();
+        }
+        if (style.parentNode) {
+            style.remove();
+        }
+        
         alert(`${APP_CONSTANTS.ERROR_MESSAGES.GENERATE_REPORT_FAILED}: ${error.message}`);
     }
 }
@@ -525,6 +608,39 @@ async function handleSendMessage() {
     // 清空输入框
     DOM.chatInput.value = '';
     
+    // 添加"正在思考中"提示
+    const thinkingMessageId = 'thinking-' + Date.now();
+    const thinkingMessage = {
+        id: thinkingMessageId,
+        type: APP_CONSTANTS.MESSAGE_TYPE_AI,
+        content: '正在思考中...',
+        timestamp: new Date().toLocaleTimeString(),
+        isThinking: true
+    };
+    
+    // 直接操作DOM添加思考消息
+    if (DOM.chatMessages) {
+        const messageEl = document.createElement('div');
+        messageEl.className = `message ${thinkingMessage.type}-message thinking-message`;
+        messageEl.dataset.messageId = thinkingMessageId;
+        
+        const avatarIcon = thinkingMessage.type === APP_CONSTANTS.MESSAGE_TYPE_AI ? 'fa-robot' : 'fa-user';
+        const avatarColor = thinkingMessage.type === APP_CONSTANTS.MESSAGE_TYPE_AI ? APP_CONSTANTS.COLORS.AI_AVATAR : APP_CONSTANTS.COLORS.USER_AVATAR;
+        
+        messageEl.innerHTML = `
+            <div class="message-avatar" style="background-color: ${avatarColor};">
+                <i class="fas ${avatarIcon}"></i>
+            </div>
+            <div class="message-content">
+                <p>${thinkingMessage.content}</p>
+                ${thinkingMessage.timestamp ? `<p class="message-time" style="font-size: 0.8rem; color: #999; margin-top: 0.5rem; text-align: right;">${thinkingMessage.timestamp}</p>` : ''}
+            </div>
+        `;
+        
+        DOM.chatMessages.appendChild(messageEl);
+        DOM.chatMessages.scrollTop = DOM.chatMessages.scrollHeight;
+    }
+    
     try {
         const response = await fetch('/chat', {
             method: 'POST',
@@ -539,6 +655,12 @@ async function handleSendMessage() {
         
         const result = await response.json();
         
+        // 删除"正在思考中"消息
+        const thinkingElement = document.querySelector(`.thinking-message[data-message-id="${thinkingMessageId}"]`);
+        if (thinkingElement) {
+            thinkingElement.remove();
+        }
+        
         if (result.success) {
             // 添加AI回复
             addMessage(APP_CONSTANTS.MESSAGE_TYPE_AI, result.data.response);
@@ -547,6 +669,13 @@ async function handleSendMessage() {
         }
     } catch (error) {
         console.error('发送消息失败:', error);
+        
+        // 删除"正在思考中"消息
+        const thinkingElement = document.querySelector(`.thinking-message[data-message-id="${thinkingMessageId}"]`);
+        if (thinkingElement) {
+            thinkingElement.remove();
+        }
+        
         addMessage(APP_CONSTANTS.MESSAGE_TYPE_AI, `${APP_CONSTANTS.ERROR_MESSAGES.AI_SERVICE_UNAVAILABLE}: ${error.message}`);
     }
 }

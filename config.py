@@ -28,7 +28,7 @@ class Config:
     # AI配置
     QWEN_API_KEY = os.environ.get('QWEN_API_KEY') or ''
     QWEN_API_BASE = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
-    QWEN_MODEL = 'qwen3-vl-flash'
+    QWEN_MODEL = 'qwen3-vl-plus'
     
     # 知识库路径
     KNOWLEDGE_DIR = BASE_DIR / 'knowledge'
