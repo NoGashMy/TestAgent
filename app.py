@@ -11,21 +11,14 @@ from pathlib import Path
 from flask import Flask, render_template, request, jsonify, send_from_directory
 
 from config import config, create_directories
-from src.database import (
-    init_db, create_session, session_exists, get_session_subject,
-    get_session_files_info, get_messages, get_recent_messages,
-    get_all_sessions, delete_session, rename_session,
-    create_report, get_report, get_all_reports, delete_report,
-    add_message, init_ai_message
-)
-from src.local_handler import (
-    save_file, get_session_materials_content,
-    get_session_image_files, should_include_textbook, load_textbook_content
-)
-from src.model import (
-    build_chat_messages, encode_images_to_base64,
-    call_qwen_api, build_report_messages
-)
+from src.database import DatabaseManager
+from src.local_handler import LocalFileHandler
+from src.model import AIModelClient
+
+# 实例化三个业务模块
+db = DatabaseManager()
+file_handler = LocalFileHandler()
+ai_client = AIModelClient()
 
 
 # ==================== 日志配置 ====================
@@ -138,13 +131,13 @@ def upload_file():
         answer_info_text = request.form.get('answerInfoText')
         subject = request.form.get('subject', '全部')
 
-        paper_filename = save_file(paper_file, 'paper') if paper_file else None
-        answer_sheet_filename = save_file(answer_sheet_file, 'answer_sheet') if answer_sheet_file else None
-        answer_info_filename = save_file(answer_info_file, 'answer_info') if answer_info_file else None
+        paper_filename = file_handler.save_file(paper_file, 'paper') if paper_file else None
+        answer_sheet_filename = file_handler.save_file(answer_sheet_file, 'answer_sheet') if answer_sheet_file else None
+        answer_info_filename = file_handler.save_file(answer_info_file, 'answer_info') if answer_info_file else None
 
         answer_info_value = answer_info_text or (answer_info_filename if answer_info_filename else None)
 
-        create_session(
+        db.create_session(
             session_id,
             f"会话 {datetime.now().strftime('%Y-%m-%d %H:%M')}",
             subject,
@@ -192,15 +185,15 @@ def chat():
 
         # 获取会话文件信息
         logger.info(f"获取会话文件信息: session_id={session_id}")
-        session_data = get_session_files_info(session_id)
+        session_data = db.get_session_files_info(session_id)
 
         # 获取材料文本内容
         logger.info(f"获取会话材料内容: session_id={session_id}")
-        materials_content = get_session_materials_content(session_id, session_data)
+        materials_content = file_handler.get_session_materials_content(session_id, session_data)
 
         # 获取图片文件路径
         logger.info(f"获取会话图片文件: session_id={session_id}")
-        image_files = get_session_image_files(session_data)
+        image_files = file_handler.get_session_image_files(session_data)
 
         # 构建增强的用户消息
         enhanced_message = message
@@ -222,10 +215,10 @@ def chat():
             logger.info("未找到材料内容")
 
         # 检查是否需要添加教材内容
-        if should_include_textbook(message):
+        if file_handler.should_include_textbook(message):
             logger.info("检测到教材关键词，准备添加教材内容")
-            subject = get_session_subject(session_id)
-            textbook_content = load_textbook_content(subject)
+            subject = db.get_session_subject(session_id)
+            textbook_content = file_handler.load_textbook_content(subject)
             if textbook_content:
                 logger.info(f"成功加载教材内容，字符数: {len(textbook_content)}")
                 enhanced_message = f"{enhanced_message}\n\n【教材参考内容】\n{textbook_content}"
@@ -236,31 +229,31 @@ def chat():
 
         # 保存用户消息（原始消息）
         logger.info(f"保存用户消息到数据库: session_id={session_id}, message={message[:50]}...")
-        add_message(session_id, 'user', message)
+        db.add_message(session_id, 'user', message)
 
         # 获取最近的会话历史
         logger.info(f"获取会话历史: session_id={session_id}")
-        history = get_recent_messages(session_id, limit=10)
+        history = db.get_recent_messages(session_id, limit=10)
         logger.info(f"获取到{len(history)}条历史消息")
 
         # 构建AI消息
         logger.info("构建AI消息列表")
-        messages = build_chat_messages(history, enhanced_message, message)
+        messages = ai_client.build_chat_messages(history, enhanced_message, message)
         logger.info(f"构建完成的消息列表: {len(messages)}条消息")
 
         # 处理图片文件为base64编码
         logger.info(f"开始处理图片文件: {len(image_files)}个文件")
-        image_data_list = encode_images_to_base64(image_files)
+        image_data_list = ai_client.encode_images_to_base64(image_files)
         logger.info(f"图片处理完成: 成功{len(image_data_list)}个")
 
         # 调用AI
         logger.info("开始调用Qwen-VL-Max API...")
-        ai_response = call_qwen_api(messages, images=image_data_list if image_data_list else None)
+        ai_response = ai_client.call_qwen_api(messages, images=image_data_list if image_data_list else None)
         logger.info(f"AI回复接收完成，字符数: {len(ai_response)}")
 
         # 保存AI回复
         logger.info(f"保存AI回复到数据库: session_id={session_id}, response={ai_response[:50]}...")
-        add_message(session_id, 'assistant', ai_response)
+        db.add_message(session_id, 'assistant', ai_response)
 
         logger.info("=== 对话处理完成 ===")
 
@@ -299,7 +292,7 @@ def generate_report():
 
         # 获取会话消息
         logger.info(f"从数据库获取会话消息: session_id={session_id}")
-        messages = get_messages(session_id)
+        messages = db.get_messages(session_id)
         logger.info(f"获取到{len(messages)}条会话消息")
 
         if not messages:
@@ -319,8 +312,8 @@ def generate_report():
 
         # 调用AI生成报告
         logger.info("开始调用AI生成报告...")
-        report_messages = build_report_messages(conversation_text)
-        report_content = call_qwen_api(report_messages)
+        report_messages = ai_client.build_report_messages(conversation_text)
+        report_content = ai_client.call_qwen_api(report_messages)
         logger.info(f"AI报告生成完成，字符数: {len(report_content)}")
 
         # 解析报告内容
@@ -344,7 +337,7 @@ def generate_report():
         logger.info(f"生成报告ID: {report_id}")
 
         logger.info(f"保存报告到数据库: report_id={report_id}, session_id={session_id}")
-        create_report(report_id, session_id, sections)
+        db.create_report(report_id, session_id, sections)
 
         logger.info("=== 报告生成完成 ===")
 
@@ -369,7 +362,7 @@ def generate_report():
 @app.route('/get_sessions', methods=['GET'])
 def get_sessions():
     try:
-        sessions = get_all_sessions()
+        sessions = db.get_all_sessions()
         return jsonify({
             'success': True,
             'message': API_MESSAGES['SESSION_LIST_SUCCESS'],
@@ -385,7 +378,7 @@ def get_sessions():
 @app.route('/get_reports', methods=['GET'])
 def get_reports():
     try:
-        reports = get_all_reports()
+        reports = db.get_all_reports()
         return jsonify({
             'success': True,
             'message': API_MESSAGES['REPORT_LIST_SUCCESS'],
@@ -401,7 +394,7 @@ def get_reports():
 @app.route('/get_report/<report_id>', methods=['GET'])
 def get_report_detail(report_id):
     try:
-        report = get_report(report_id)
+        report = db.get_report(report_id)
         if not report:
             return jsonify({
                 'success': False,
@@ -429,13 +422,13 @@ def get_report_detail(report_id):
 @app.route('/get_session_messages/<session_id>', methods=['GET'])
 def get_session_messages(session_id):
     try:
-        if not session_exists(session_id):
+        if not db.session_exists(session_id):
             return jsonify({
                 'success': False,
                 'message': API_MESSAGES['SESSION_NOT_FOUND']
             }), 404
 
-        messages = get_messages(session_id)
+        messages = db.get_messages(session_id)
         formatted_messages = [
             {
                 'type': 'ai' if msg['role'] == 'assistant' else 'user',
@@ -464,7 +457,7 @@ def get_session_messages(session_id):
 @app.route('/get_session_materials/<session_id>', methods=['GET'])
 def get_session_materials(session_id):
     try:
-        session_data = get_session_files_info(session_id)
+        session_data = db.get_session_files_info(session_id)
         if not session_data:
             return jsonify({
                 'success': False,
@@ -524,7 +517,7 @@ def delete_session_route(session_id):
     try:
         logger.info(f"删除会话请求: session_id={session_id}")
 
-        if not session_exists(session_id):
+        if not db.session_exists(session_id):
             logger.warning(f"删除会话失败: 会话不存在 - {session_id}")
             return jsonify({
                 'success': False,
@@ -532,7 +525,7 @@ def delete_session_route(session_id):
             }), 404
 
         logger.info(f"删除会话相关消息: session_id={session_id}")
-        delete_session(session_id)
+        db.delete_session(session_id)
 
         logger.info(f"会话删除成功: session_id={session_id}")
 
@@ -564,7 +557,7 @@ def rename_session_route(session_id):
                 'message': API_MESSAGES['MISSING_PARAMS']
             }), 400
 
-        if not session_exists(session_id):
+        if not db.session_exists(session_id):
             logger.warning(f"重命名会话失败: 会话不存在 - {session_id}")
             return jsonify({
                 'success': False,
@@ -572,7 +565,7 @@ def rename_session_route(session_id):
             }), 404
 
         logger.info(f"更新会话名称: session_id={session_id}, new_name={new_name}")
-        rename_session(session_id, new_name)
+        db.rename_session(session_id, new_name)
 
         logger.info(f"会话重命名成功: session_id={session_id}, new_name={new_name}")
 
@@ -594,7 +587,7 @@ def delete_report_route(report_id):
     try:
         logger.info(f"删除报告请求: report_id={report_id}")
 
-        report = get_report(report_id)
+        report = db.get_report(report_id)
         if not report:
             logger.warning(f"删除报告失败: 报告不存在 - {report_id}")
             return jsonify({
@@ -603,7 +596,7 @@ def delete_report_route(report_id):
             }), 404
 
         logger.info(f"删除报告: report_id={report_id}")
-        delete_report(report_id)
+        db.delete_report(report_id)
 
         logger.info(f"报告删除成功: report_id={report_id}")
 
@@ -628,7 +621,7 @@ def uploaded_file(filename):
 # ==================== 应用初始化 ====================
 
 with app.app_context():
-    init_db()
+    db.init_db()
 
 if __name__ == '__main__':
     app.run(debug=True, host='0.0.0.0', port=5000)
