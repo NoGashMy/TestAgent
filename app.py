@@ -13,12 +13,16 @@ from flask import Flask, render_template, request, jsonify, send_from_directory
 from config import config, create_directories
 from src.database import DatabaseManager
 from src.local_handler import LocalFileHandler
-from src.model import AIModelClient
+from src.model import AIModelClient, NewAIModelClient
 
 # 实例化三个业务模块
 db = DatabaseManager()
 file_handler = LocalFileHandler()
-ai_client = AIModelClient()
+
+if config.USE_NEW_CLIENT:
+    ai_client = NewAIModelClient()
+else:
+    ai_client = AIModelClient()
 
 
 # ==================== 日志配置 ====================
