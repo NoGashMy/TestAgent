@@ -65,6 +65,33 @@ logging.getLogger('werkzeug').setLevel(logging.WARNING)
 logging.getLogger('flask').setLevel(logging.WARNING)
 
 
+# ==================== 辅助函数 ====================
+
+def _build_image_files_dict(image_paths):
+    """将图片文件路径列表转换为 {类型: 路径} 字典
+    
+    Args:
+        image_paths: list[str] 图片文件路径列表
+    
+    Returns:
+        dict: {'answer_sheet': path, 'answer_info': path} 或空字典
+    """
+    if not image_paths:
+        return {}
+    
+    result = {}
+    for path in image_paths:
+        filename = Path(path).name
+        if filename.startswith('answer_sheet_'):
+            result['answer_sheet'] = path
+        elif filename.startswith('answer_info_'):
+            result['answer_info'] = path
+        else:
+            result.setdefault('unknown', []).append(path)
+    
+    return result
+
+
 # ==================== 全局常量定义 ====================
 
 API_MESSAGES = {
@@ -191,73 +218,77 @@ def chat():
         logger.info(f"获取会话文件信息: session_id={session_id}")
         session_data = db.get_session_files_info(session_id)
 
-        # 获取材料文本内容
-        logger.info(f"获取会话材料内容: session_id={session_id}")
-        materials_content = file_handler.get_session_materials_content(session_id, session_data)
+        if config.USE_NEW_CLIENT:
+            # ========== 新框架流程 ==========
+            # 1. 预读所有文件
+            logger.info(f"[新框架] 预读所有材料文件: session_id={session_id}")
+            materials_content = file_handler.get_session_materials_content(session_id, session_data)
+            image_files = file_handler.get_session_images_base64(session_data)
+            knowledge_files = file_handler.get_all_knowledge()
+            logger.info(f"[新框架] 材料文本键: {list(materials_content.keys()) if materials_content else 'None'}, "
+                        f"图片键: {list(image_files.keys())}, "
+                        f"教材学科: {list(knowledge_files.keys())}")
 
-        # 获取图片文件路径
-        logger.info(f"获取会话图片文件: session_id={session_id}")
-        image_files = file_handler.get_session_image_files(session_data)
+            # 2. 获取会话历史
+            logger.info(f"[新框架] 获取会话历史: session_id={session_id}")
+            raw_messages = db.get_messages(session_id)
+            history = [{'role': m['role'], 'content': m['content']} for m in raw_messages]
 
-        # 构建增强的用户消息
-        enhanced_message = message
-
-        if materials_content:
-            logger.info(
-                f"找到材料内容: paper_exists={bool(materials_content['paper'])}, "
-                f"answer_info_exists={bool(materials_content['answer_info'])}"
+            # 3. build_chat_messages 构建消息（同时注入上下文）
+            logger.info(f"[新框架] 构建聊天消息, 历史条数={len(history)}")
+            ai_client.build_chat_messages(
+                history=history,
+                material_text=materials_content,
+                image_files=image_files,
+                knowledge_files=knowledge_files
             )
 
-            if materials_content['paper']:
-                logger.info(f"添加试卷文本内容，字符数: {len(materials_content['paper'])}")
-                enhanced_message = f"【试卷内容】\n{materials_content['paper']}\n\n【我的问题】{message}"
+            # 4. 储存用户消息
+            logger.info(f"[新框架] 保存用户消息到数据库: {message[:50]}...")
+            db.add_message(session_id, 'user', message)
 
-            if materials_content['answer_info']:
-                logger.info(f"添加答题情况文本内容，字符数: {len(materials_content['answer_info'])}")
-                enhanced_message = f"{enhanced_message}\n\n【答题情况】\n{materials_content['answer_info']}"
+            # 5. call_with_context 发送消息给 model
+            logger.info("[新框架] 调用 call_with_context...")
+            ai_response = ai_client.call_with_context(message)
+            logger.info(f"[新框架] AI回复接收完成，字符数: {len(ai_response.get('content', ''))}")
+
+            # 6. 获取并储存AI回复
+            response_text = ai_response.get('content', '抱歉，AI未能生成有效回复。')
+            logger.info(f"[新框架] 保存AI回复到数据库: {response_text[:50]}...")
+            db.add_message(session_id, 'assistant', response_text)
+
         else:
-            logger.info("未找到材料内容")
+            # ========== 旧框架流程（不动） ==========
+            # 获取材料文本内容
+            logger.info(f"获取会话材料内容: session_id={session_id}")
+            materials_content = file_handler.get_session_materials_content(session_id, session_data)
 
-        # 检查是否需要添加教材内容
-        if file_handler.should_include_textbook(message):
-            logger.info("检测到教材关键词，准备添加教材内容")
-            subject = db.get_session_subject(session_id)
-            textbook_content = file_handler.load_textbook_content(subject)
-            if textbook_content:
-                logger.info(f"成功加载教材内容，字符数: {len(textbook_content)}")
-                enhanced_message = f"{enhanced_message}\n\n【教材参考内容】\n{textbook_content}"
-            else:
-                logger.info("未找到相关教材内容")
-        else:
-            logger.info("未检测到教材关键词，跳过教材内容")
+            # 获取图片文件路径并转换为字典格式
+            logger.info(f"获取会话图片文件: session_id={session_id}")
+            image_paths = file_handler.get_session_image_files(session_data)
+            image_files = _build_image_files_dict(image_paths)
+            logger.info(f"图片文件字典: {list(image_files.keys())}")
 
-        # 保存用户消息（原始消息）
-        logger.info(f"保存用户消息到数据库: session_id={session_id}, message={message[:50]}...")
-        db.add_message(session_id, 'user', message)
+            # 保存用户消息（原始消息，不是增强后的）
+            logger.info(f"保存用户消息到数据库: session_id={session_id}, message={message[:50]}...")
+            db.add_message(session_id, 'user', message)
 
-        # 获取最近的会话历史
-        logger.info(f"获取会话历史: session_id={session_id}")
-        history = db.get_recent_messages(session_id, limit=10)
-        logger.info(f"获取到{len(history)}条历史消息")
+            # 使用新框架 call_with_context，让模型自行调用工具
+            logger.info("开始调用 AI with context（新框架 tool-calling 模式）...")
+            ai_response = ai_client.call_with_context(
+                user_message=message,
+                material_text=materials_content,
+                image_files=image_files,
+                knowledge_files=None  # 教材由模型通过 read_knowledge 工具自行读取
+            )
+            logger.info(f"AI回复接收完成，字符数: {len(ai_response.get('content', ''))}")
 
-        # 构建AI消息
-        logger.info("构建AI消息列表")
-        messages = ai_client.build_chat_messages(history, enhanced_message, message)
-        logger.info(f"构建完成的消息列表: {len(messages)}条消息")
+            # 提取AI回复文本
+            response_text = ai_response.get('content', '抱歉，AI未能生成有效回复。')
 
-        # 处理图片文件为base64编码
-        logger.info(f"开始处理图片文件: {len(image_files)}个文件")
-        image_data_list = ai_client.encode_images_to_base64(image_files)
-        logger.info(f"图片处理完成: 成功{len(image_data_list)}个")
-
-        # 调用AI
-        logger.info("开始调用Qwen-VL-Max API...")
-        ai_response = ai_client.call_qwen_api(messages, images=image_data_list if image_data_list else None)
-        logger.info(f"AI回复接收完成，字符数: {len(ai_response)}")
-
-        # 保存AI回复
-        logger.info(f"保存AI回复到数据库: session_id={session_id}, response={ai_response[:50]}...")
-        db.add_message(session_id, 'assistant', ai_response)
+            # 保存AI回复
+            logger.info(f"保存AI回复到数据库: session_id={session_id}, response={response_text[:50]}...")
+            db.add_message(session_id, 'assistant', response_text)
 
         logger.info("=== 对话处理完成 ===")
 
@@ -265,7 +296,7 @@ def chat():
             'success': True,
             'message': API_MESSAGES['CHAT_SUCCESS'],
             'data': {
-                'response': ai_response,
+                'response': response_text,
                 'sessionId': session_id
             }
         })
@@ -306,18 +337,21 @@ def generate_report():
                 'message': '会话中没有对话历史，无法生成报告'
             }), 400
 
-        # 构建报告生成提示词
+        # 构建对话历史
         recent_messages = messages[-10:]
         conversation_text = "\n".join([
             f"{msg['role']}: {msg['content']}" for msg in recent_messages
         ])
-
         logger.info(f"构建对话历史，字符数: {len(conversation_text)}")
 
-        # 调用AI生成报告
+        # 调用AI生成报告（使用 call_report 或回退到旧模式）
         logger.info("开始调用AI生成报告...")
-        report_messages = ai_client.build_report_messages(conversation_text)
-        report_content = ai_client.call_qwen_api(report_messages)
+        if config.USE_NEW_CLIENT:
+            report = ai_client.call_report(conversation_text)
+            report_content = report.get('content', '')
+        else:
+            report_messages = ai_client.build_report_messages(conversation_text)
+            report_content = ai_client.call_qwen_api(report_messages)
         logger.info(f"AI报告生成完成，字符数: {len(report_content)}")
 
         # 解析报告内容

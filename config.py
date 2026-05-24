@@ -41,7 +41,7 @@ class Config:
 
     # 保留旧框架，随时能用的同时
     # 可以调整使用新框架，来灰测
-    USE_NEW_CLIENT = False
+    USE_NEW_CLIENT = True
 
 # 创建必要目录
 def create_directories():

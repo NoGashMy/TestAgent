@@ -3,6 +3,7 @@
 """
 
 import os
+import base64
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -143,11 +144,94 @@ class LocalFileHandler:
         return image_files
 
     @staticmethod
+    def encode_image_to_base64(image_path):
+        """将单个图片文件编码为 base64 data URL 字符串"""
+        try:
+            with open(image_path, 'rb') as image_file:
+                image_bytes = image_file.read()
+                image_base64 = base64.b64encode(image_bytes).decode('utf-8')
+
+                lower_path = image_path.lower()
+                if lower_path.endswith('.png'):
+                    mime_type = 'image/png'
+                elif lower_path.endswith('.jpg') or lower_path.endswith('.jpeg'):
+                    mime_type = 'image/jpeg'
+                elif lower_path.endswith('.gif'):
+                    mime_type = 'image/gif'
+                else:
+                    mime_type = 'image/jpeg'
+
+                image_data = f"data:{mime_type};base64,{image_base64}"
+                logger.info(f"图片编码成功: {image_path}, base64长度: {len(image_data)}")
+                return image_data
+        except Exception as e:
+            logger.error(f"图片编码失败 {image_path}: {e}")
+            return ""
+
+    def get_session_images_base64(self, session_data):
+        """
+        获取会话中所有图片文件的 base64 编码字典。
+        返回格式: {'answer_sheet': 'data:image/...', 'answer_info': 'data:image/...'}
+
+        :param session_data: 数据库返回的会话文件信息
+        :return: dict[str, str]  图片类型 -> base64 data URL
+        """
+        if not session_data:
+            return {}
+
+        result = {}
+        image_extensions = {'.jpg', '.jpeg', '.png', '.gif'}
+
+        # 答题卡图片
+        if session_data.get('answer_sheet_file'):
+            sheet_path = config.UPLOAD_FOLDER / session_data['answer_sheet_file']
+            if sheet_path.exists() and sheet_path.suffix.lower() in image_extensions:
+                encoded = self.encode_image_to_base64(str(sheet_path))
+                if encoded:
+                    result['answer_sheet'] = encoded
+
+        # 答题情况图片（仅当是文件名而非文本时）
+        if session_data.get('answer_info') and session_data['answer_info'].startswith('answer_info_'):
+            info_path = config.UPLOAD_FOLDER / session_data['answer_info']
+            if info_path.exists() and info_path.suffix.lower() in image_extensions:
+                encoded = self.encode_image_to_base64(str(info_path))
+                if encoded:
+                    result['answer_info'] = encoded
+
+        logger.info(f"获取会话图片base64: {list(result.keys())}")
+        return result
+
+    @staticmethod
     def should_include_textbook(message):
         """通过关键词匹配判断是否需要检索教材"""
         keywords = ['教材', '教科书', '知识点']
         message_lower = message.lower()
         return any(keyword in message_lower for keyword in keywords)
+
+    def get_all_knowledge(self):
+        """
+        预读所有学科的教材文件，返回学科->教材文本的字典。
+        遍历 SUBJECT_TEXTBOOKS 配置，读取每个文件并合并。
+
+        :return: dict[str, str]  学科名称 -> 合并后的教材文本
+        """
+        result = {}
+        for subject_name, textbook_files in config.SUBJECT_TEXTBOOKS.items():
+            contents = []
+            for textbook_file in textbook_files:
+                textbook_path = config.KNOWLEDGE_DIR / textbook_file
+                if textbook_path.exists():
+                    content = self.read_text_file(str(textbook_path))
+                    contents.append(content)
+                    logger.info(f"加载教材文件: {textbook_path}, 字符数: {len(content)}")
+                else:
+                    logger.warning(f"教材文件不存在: {textbook_path}")
+            if contents:
+                result[subject_name] = "\n\n".join(contents)
+                logger.info(f"学科'{subject_name}'教材加载完成，总字符数: {len(result[subject_name])}")
+            else:
+                logger.warning(f"学科'{subject_name}'无可用教材文件")
+        return result
 
     def load_textbook_content(self, subject):
         """加载指定学科的教材内容并合并返回"""
@@ -158,7 +242,7 @@ class LocalFileHandler:
                     for textbook_file in textbook_files:
                         textbook_path = config.KNOWLEDGE_DIR / textbook_file
                         if textbook_path.exists():
-                            content = self.read_text_file(textbook_path)
+                            content = self.read_text_file(str(textbook_path))
                             all_content.append(f"=== {subject_name}教材内容 ===\n{content}")
                         else:
                             logger.warning(f"教材文件不存在: {textbook_path}")
@@ -169,7 +253,7 @@ class LocalFileHandler:
                 for textbook_file in config.SUBJECT_TEXTBOOKS[subject]:
                     textbook_path = config.KNOWLEDGE_DIR / textbook_file
                     if textbook_path.exists():
-                        content = self.read_text_file(textbook_path)
+                        content = self.read_text_file(str(textbook_path))
                         textbook_contents.append(content)
                         logger.info(f"加载教材文件: {textbook_path}, 字符数: {len(content)}")
                     else:
