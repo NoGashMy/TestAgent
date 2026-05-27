@@ -73,6 +73,7 @@ class AIModelClient:
         self._material_text: dict[str, str] = {}      # "材料类别" -> "文本"
         self._image_files: dict[str, str] = {}         # "材料类别" -> "base64"
         self._knowledge_files: dict[str, str] = {}     # "学科" -> "教材文本"
+        self._material_counts: dict[str, int] = {}     # "材料类别" -> 文件数量（多文件支持）
 
         # 图片 OCR 识别缓存: {image_type: 识别文字}
         self._image_text_cache: dict[str, str] = {}
@@ -180,7 +181,8 @@ class AIModelClient:
         history: list[dict],
         material_text: dict[str, str] | None = None,
         image_files: dict[str, str] | None = None,
-        knowledge_files: dict[str, str] | None = None
+        knowledge_files: dict[str, str] | None = None,
+        material_counts: dict[str, int] | None = None
     ) -> list[dict]:
         """
         构建发给 AI 的消息列表。
@@ -190,12 +192,14 @@ class AIModelClient:
         :param material_text: 试卷/答题情况文本，{"paper": "...", "answer_info": "..."}
         :param image_files: 图片 base64，{"answer_sheet": "data:...", "answer_info": "data:..."}
         :param knowledge_files: 教材文本，{"化学": "...", "物理": "..."}
+        :param material_counts: 每种材料的文件数量，{"paper": 2, "answer_sheet": 1, ...}
         :return: 完整的消息列表 [system_msg, ...history...]
         """
         # 存入实例属性（None 时为空 dict）
         self._material_text = material_text or {}
         self._image_files = image_files or {}
         self._knowledge_files = knowledge_files or {}
+        self._material_counts = material_counts or {}
 
         # 重新设置 _messages（保留 system prompt，追加历史）
         self._messages = [
@@ -215,9 +219,9 @@ class AIModelClient:
 
         增强消息格式：
         ----------
-        【试卷】文本/无
-        【答题卡】图片/无
-        【答题情况】文本/图片/无
+        【试卷】N份 / 文本 / 无
+        【答题卡】N张 / 图片 / 无
+        【答题情况】N份 / 文本 / 图片 / 无
         【教材】当前学科有：xx xx xx
         -----------
         (用户消息)
@@ -229,24 +233,33 @@ class AIModelClient:
         resource_lines = []
 
         # 试卷
-        if self._material_text.get('paper'):
-            resource_lines.append("【试卷】文本")
+        paper_text = self._material_text.get('paper', '')
+        paper_count = self._material_counts.get('paper', 0)
+        if paper_text:
+            cnt_suffix = f" {paper_count}份" if paper_count > 1 else ""
+            resource_lines.append(f"【试卷】文本{cnt_suffix}")
         else:
             resource_lines.append("【试卷】无")
 
         # 答题卡
-        if self._image_files.get('answer_sheet'):
-            resource_lines.append("【答题卡】图片")
+        answer_sheet_image = self._image_files.get('answer_sheet', '')
+        sheet_count = self._material_counts.get('answer_sheet', 0)
+        if answer_sheet_image:
+            cnt_suffix = f" {sheet_count}张" if sheet_count > 1 else ""
+            resource_lines.append(f"【答题卡】图片{cnt_suffix}")
         else:
             resource_lines.append("【答题卡】无")
 
         # 答题情况
         answer_info_text = self._material_text.get('answer_info', '')
         answer_info_image = self._image_files.get('answer_info', '')
+        info_count = self._material_counts.get('answer_info', 0)
         if answer_info_text:
-            resource_lines.append("【答题情况】文本")
+            cnt_suffix = f" {info_count}份" if info_count > 1 else ""
+            resource_lines.append(f"【答题情况】文本{cnt_suffix}")
         elif answer_info_image:
-            resource_lines.append("【答题情况】图片")
+            cnt_suffix = f" {info_count}张" if info_count > 1 else ""
+            resource_lines.append(f"【答题情况】图片{cnt_suffix}")
         else:
             resource_lines.append("【答题情况】无")
 

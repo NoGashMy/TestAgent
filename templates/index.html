@@ -80,13 +80,14 @@
                                 <i class="fas fa-file-pdf"></i>
                             </div>
                             <h3>试卷原卷</h3>
-                            <p>PDF或图片格式</p>
+                            <p>PDF或图片格式（支持多文件）</p>
                             <div class="upload-zone" id="paperUploadZone">
                                 <i class="fas fa-upload"></i>
                                 <p>点击或拖拽文件上传</p>
-                                <input type="file" id="paperFile" accept=".pdf,.png,.jpg,.jpeg" hidden>
+                                <input type="file" id="paperFile" accept=".pdf,.png,.jpg,.jpeg" multiple hidden>
                             </div>
                             <div class="file-info" id="paperFileInfo"></div>
+                            <div class="file-list" id="paperFileList"></div>
                         </div>
                         
                         <div class="upload-card">
@@ -94,13 +95,14 @@
                                 <i class="fas fa-image"></i>
                             </div>
                             <h3>答题卡图片</h3>
-                            <p>JPG或PNG格式</p>
+                            <p>JPG或PNG格式（支持多张）</p>
                             <div class="upload-zone" id="answerSheetUploadZone">
                                 <i class="fas fa-upload"></i>
                                 <p>点击或拖拽图片上传</p>
-                                <input type="file" id="answerSheetFile" accept=".png,.jpg,.jpeg" hidden>
+                                <input type="file" id="answerSheetFile" accept=".png,.jpg,.jpeg" multiple hidden>
                             </div>
                             <div class="file-info" id="answerSheetFileInfo"></div>
+                            <div class="file-list" id="answerSheetFileList"></div>
                         </div>
                         
                         <div class="upload-card">
@@ -108,14 +110,15 @@
                                 <i class="fas fa-edit"></i>
                             </div>
                             <h3>答题情况</h3>
-                            <p>描述或图片格式</p>
+                            <p>描述或图片格式（支持多文件）</p>
                             <div class="upload-zone" id="answerInfoUploadZone">
                                 <i class="fas fa-upload"></i>
                                 <p>点击上传或输入描述</p>
-                                <input type="file" id="answerInfoFile" accept=".png,.jpg,.jpeg,.txt" hidden>
+                                <input type="file" id="answerInfoFile" accept=".png,.jpg,.jpeg,.txt" multiple hidden>
                             </div>
                             <textarea id="answerInfoText" placeholder="或者在这里输入您的答题情况描述..."></textarea>
                             <div class="file-info" id="answerInfoFileInfo"></div>
+                            <div class="file-list" id="answerInfoFileList"></div>
                         </div>
                     </div>
                     

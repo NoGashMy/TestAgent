@@ -22,7 +22,7 @@ class DatabaseManager:
         return conn
 
     def init_db(self):
-        """初始化数据库，创建 sessions、messages、reports 三张表"""
+        """初始化数据库，创建 sessions、messages、reports、session_files 四张表"""
         conn = self._get_connection()
         cursor = conn.cursor()
 
@@ -59,6 +59,16 @@ class DatabaseManager:
                 conversation_summary TEXT,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (session_id) REFERENCES sessions (id)
+            )
+        ''')
+
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS session_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                file_type TEXT NOT NULL,
+                filename TEXT NOT NULL,
+                FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
             )
         ''')
 
@@ -265,3 +275,45 @@ class DatabaseManager:
         cursor.execute('DELETE FROM reports WHERE id = ?', (report_id,))
         conn.commit()
         conn.close()
+
+    # ======================== 多文件支持方法 ========================
+
+    def add_session_files(self, session_id, files_map):
+        """
+        批量插入会话的多文件记录。
+
+        :param session_id: 会话 ID
+        :param files_map: 文件类型到文件名列表的映射，如 {'paper': ['a.pdf'], 'answer_sheet': ['b.jpg']}
+        """
+        if not files_map:
+            return
+        conn = self._get_connection()
+        cursor = conn.cursor()
+        for file_type, filenames in files_map.items():
+            for fname in filenames:
+                cursor.execute(
+                    'INSERT INTO session_files (session_id, file_type, filename) VALUES (?, ?, ?)',
+                    (session_id, file_type, fname)
+                )
+        conn.commit()
+        conn.close()
+
+    def get_session_files(self, session_id):
+        """
+        获取会话所有多文件记录，按文件类型分组返回。
+
+        :return: 文件类型 -> 文件名列表 的字典
+        """
+        conn = self._get_connection()
+        cursor = conn.cursor()
+        cursor.execute(
+            'SELECT file_type, filename FROM session_files WHERE session_id = ?',
+            (session_id,)
+        )
+        rows = cursor.fetchall()
+        conn.close()
+        result = {}
+        for row in rows:
+            result.setdefault(row['file_type'], []).append(row['filename'])
+        return result
+

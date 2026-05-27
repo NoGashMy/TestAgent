@@ -124,21 +124,40 @@ def report():
 
 @app.route('/upload', methods=['POST'])
 def upload_file():
+    """支持多文件上传：paper/answerSheet/answerInfo 每个字段可传多个文件"""
     try:
         session_id = f"session_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-
-        paper_file = request.files.get('paper')
-        answer_sheet_file = request.files.get('answerSheet')
-        answer_info_file = request.files.get('answerInfo')
-        answer_info_text = request.form.get('answerInfoText')
         subject = request.form.get('subject', '全部')
 
-        paper_filename = file_handler.save_file(paper_file, 'paper') if paper_file else None
-        answer_sheet_filename = file_handler.save_file(answer_sheet_file, 'answer_sheet') if answer_sheet_file else None
-        answer_info_filename = file_handler.save_file(answer_info_file, 'answer_info') if answer_info_file else None
+        # ---- 多文件支持：getlist 获取所有同名字段文件 ----
+        paper_files = request.files.getlist('paper')
+        sheet_files = request.files.getlist('answerSheet')
+        info_files = request.files.getlist('answerInfo')
+        answer_info_text = request.form.get('answerInfoText')
 
-        answer_info_value = answer_info_text or (answer_info_filename if answer_info_filename else None)
+        # 保存多文件
+        paper_filenames = []
+        for f in paper_files:
+            fn = file_handler.save_file(f, 'paper')
+            if fn:
+                paper_filenames.append(fn)
+        paper_filename = paper_filenames[0] if paper_filenames else None
 
+        sheet_filenames = []
+        for f in sheet_files:
+            fn = file_handler.save_file(f, 'answer_sheet')
+            if fn:
+                sheet_filenames.append(fn)
+        answer_sheet_filename = sheet_filenames[0] if sheet_filenames else None
+
+        info_filenames = []
+        for f in info_files:
+            fn = file_handler.save_file(f, 'answer_info')
+            if fn:
+                info_filenames.append(fn)
+        answer_info_value = answer_info_text or (info_filenames[0] if info_filenames else None)
+
+        # 创建会话
         db.create_session(
             session_id,
             f"会话 {datetime.now().strftime('%Y-%m-%d %H:%M')}",
@@ -148,15 +167,25 @@ def upload_file():
             answer_info_value
         )
 
+        # 写入多文件记录到 session_files 表
+        files_map = {}
+        if paper_filenames:
+            files_map['paper'] = paper_filenames
+        if sheet_filenames:
+            files_map['answer_sheet'] = sheet_filenames
+        if info_filenames:
+            files_map['answer_info'] = info_filenames
+        db.add_session_files(session_id, files_map)
+
         return jsonify({
             'success': True,
             'message': API_MESSAGES['UPLOAD_SUCCESS'],
             'data': {
                 'sessionId': session_id,
                 'files': {
-                    'paper': paper_filename,
-                    'answerSheet': answer_sheet_filename,
-                    'answerInfo': answer_info_filename or ('text_input' if answer_info_text else None)
+                    'paper': paper_filenames,
+                    'answerSheet': sheet_filenames,
+                    'answerInfo': info_filenames if info_filenames else ('text_input' if answer_info_text else None)
                 }
             }
         })
@@ -185,14 +214,15 @@ def chat():
                 'message': API_MESSAGES['MISSING_PARAMS']
             }), 400
 
-        # 获取会话文件信息
+        # 获取会话文件信息（旧sessions表 + 新session_files多文件表）
         logger.info(f"获取会话文件信息: session_id={session_id}")
         session_data = db.get_session_files_info(session_id)
+        session_files = db.get_session_files(session_id)
 
-        # 1. 预读所有文件
+        # 1. 预读所有文件（传入多文件映射）
         logger.info(f"预读所有材料文件: session_id={session_id}")
-        materials_content = file_handler.get_session_materials_content(session_id, session_data)
-        image_files = file_handler.get_session_images_base64(session_data)
+        materials_content = file_handler.get_session_materials_content(session_id, session_data, session_files)
+        image_files = file_handler.get_session_images_base64(session_data, session_files)
         knowledge_files = file_handler.get_all_knowledge()
         logger.info(f"材料文本键: {list(materials_content.keys()) if materials_content else 'None'}, "
                     f"图片键: {list(image_files.keys())}, "
@@ -203,13 +233,20 @@ def chat():
         raw_messages = db.get_messages(session_id)
         history = [{'role': m['role'], 'content': m['content']} for m in raw_messages]
 
+        # 计算多文件计数
+        material_counts = {}
+        if session_files:
+            for ft, flist in session_files.items():
+                material_counts[ft] = len(flist)
+
         # 3. build_chat_messages 构建消息（同时注入上下文）
-        logger.info(f"构建聊天消息, 历史条数={len(history)}")
+        logger.info(f"构建聊天消息, 历史条数={len(history)}, 文件计数={material_counts}")
         ai_client.build_chat_messages(
             history=history,
             material_text=materials_content,
             image_files=image_files,
-            knowledge_files=knowledge_files
+            knowledge_files=knowledge_files,
+            material_counts=material_counts
         )
 
         # 4. 储存用户消息
@@ -428,44 +465,48 @@ def get_session_messages(session_id):
 def get_session_materials(session_id):
     try:
         session_data = db.get_session_files_info(session_id)
-        if not session_data:
+        session_files = db.get_session_files(session_id)
+
+        if not session_data and not session_files:
             return jsonify({
                 'success': False,
                 'message': API_MESSAGES['SESSION_NOT_FOUND']
             }), 404
 
-        materials = {}
+        materials = {'files': {}}  # files 包含按类型分组的多文件列表
 
-        if session_data['paper_file']:
-            materials['paper'] = {
-                'filename': session_data['paper_file'],
-                'url': f'/static/uploads/{session_data["paper_file"]}',
-                'type': 'file',
-                'exists': os.path.exists(config.UPLOAD_FOLDER / session_data['paper_file'])
+        def _make_file_entry(fname):
+            """生成单个文件的描述 dict"""
+            return {
+                'filename': fname,
+                'url': f'/static/uploads/{fname}',
+                'exists': os.path.exists(config.UPLOAD_FOLDER / fname)
             }
 
-        if session_data['answer_sheet_file']:
-            materials['answerSheet'] = {
-                'filename': session_data['answer_sheet_file'],
-                'url': f'/static/uploads/{session_data["answer_sheet_file"]}',
-                'type': 'file',
-                'exists': os.path.exists(config.UPLOAD_FOLDER / session_data['answer_sheet_file'])
-            }
+        # ---- 优先使用 session_files 多文件表 ----
+        if session_files:
+            for file_type, filenames in session_files.items():
+                materials['files'][file_type] = [_make_file_entry(f) for f in filenames]
 
-        if session_data['answer_info']:
-            if session_data['answer_info'].startswith('answer_info_'):
-                materials['answerInfo'] = {
-                    'filename': session_data['answer_info'],
-                    'url': f'/static/uploads/{session_data["answer_info"]}',
-                    'type': 'file',
-                    'exists': os.path.exists(config.UPLOAD_FOLDER / session_data['answer_info'])
-                }
-            else:
-                materials['answerInfo'] = {
-                    'content': session_data['answer_info'],
-                    'type': 'text',
-                    'exists': True
-                }
+        # ---- 兼容旧 sessions 表单文件字段 ----
+        if session_data:
+            # 旧试卷字段（仅当多文件表没有 paper 时补充）
+            if session_data.get('paper_file') and 'paper' not in materials['files']:
+                materials['files']['paper'] = [_make_file_entry(session_data['paper_file'])]
+
+            # 旧答题卡字段
+            if session_data.get('answer_sheet_file') and 'answer_sheet' not in materials['files']:
+                materials['files']['answer_sheet'] = [_make_file_entry(session_data['answer_sheet_file'])]
+
+            # 旧答题情况字段
+            if session_data.get('answer_info') and 'answer_info' not in materials['files']:
+                if session_data['answer_info'].startswith('answer_info_'):
+                    materials['files']['answer_info'] = [_make_file_entry(session_data['answer_info'])]
+                else:
+                    materials['answerInfoText'] = {
+                        'content': session_data['answer_info'],
+                        'type': 'text'
+                    }
 
         return jsonify({
             'success': True,

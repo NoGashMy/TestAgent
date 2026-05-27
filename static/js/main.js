@@ -80,11 +80,11 @@ const AppState = {
     currentSession: null,
     sessions: [],
     
-    // 上传的文件信息
+    // 上传的文件信息（多文件支持：数组）
     uploadedFiles: {
-        [APP_CONSTANTS.FILE_TYPE_PAPER]: null,
-        [APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET]: null,
-        [APP_CONSTANTS.FILE_TYPE_ANSWER_INFO]: null
+        [APP_CONSTANTS.FILE_TYPE_PAPER]: [],
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET]: [],
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_INFO]: []
     },
     
     // 聊天消息历史
@@ -126,15 +126,18 @@ function cacheDOMElements() {
     DOM.paperUploadZone = document.getElementById(APP_CONSTANTS.UPLOAD_ZONE_IDS.PAPER);
     DOM.paperFile = document.getElementById('paperFile');
     DOM.paperFileInfo = document.getElementById('paperFileInfo');
+    DOM.paperFileList = document.getElementById('paperFileList');
     
     DOM.answerSheetUploadZone = document.getElementById(APP_CONSTANTS.UPLOAD_ZONE_IDS.ANSWER_SHEET);
     DOM.answerSheetFile = document.getElementById('answerSheetFile');
     DOM.answerSheetFileInfo = document.getElementById('answerSheetFileInfo');
+    DOM.answerSheetFileList = document.getElementById('answerSheetFileList');
     
     DOM.answerInfoUploadZone = document.getElementById(APP_CONSTANTS.UPLOAD_ZONE_IDS.ANSWER_INFO);
     DOM.answerInfoFile = document.getElementById('answerInfoFile');
     DOM.answerInfoText = document.getElementById('answerInfoText');
     DOM.answerInfoFileInfo = document.getElementById('answerInfoFileInfo');
+    DOM.answerInfoFileList = document.getElementById('answerInfoFileList');
     
     // 按钮元素
     DOM.analyzeBtn = document.getElementById('analyzeBtn');
@@ -252,10 +255,15 @@ function initDragAndDrop() {
  * @param {Event} e - 事件对象
  */
 function handleFileChange(fileType, e) {
-    const file = e.target.files[0];
-    if (file) {
-        updateFileInfo(fileType, file);
-        updatePreview(fileType, file);
+    const files = e.target.files;
+    if (files && files.length > 0) {
+        // 多文件：添加到数组
+        Array.from(files).forEach(file => {
+            updateFileInfo(fileType, file);
+            updatePreview(fileType, file);
+            // 添加到文件列表显示
+            addFileToList(fileType, file);
+        });
     }
 }
 
@@ -308,15 +316,21 @@ function updateFileInfo(fileType, file) {
     const fileInfoEl = document.getElementById(`${fileType}FileInfo`);
     if (!fileInfoEl) return;
     
-    if (file && file.name) {
-        AppState.uploadedFiles[fileType] = {
+    if (file && file.name && file.size !== undefined) {
+        // 确保是数组
+        if (!Array.isArray(AppState.uploadedFiles[fileType])) {
+            AppState.uploadedFiles[fileType] = [];
+        }
+        // 添加到数组
+        AppState.uploadedFiles[fileType].push({
             file: file,
             name: file.name,
             size: formatFileSize(file.size),
             type: file.type
-        };
+        });
         
-        fileInfoEl.textContent = `${file.name} (${formatFileSize(file.size)})`;
+        const count = AppState.uploadedFiles[fileType].length;
+        fileInfoEl.textContent = `已选择 ${count} 个文件`;
         fileInfoEl.style.color = APP_CONSTANTS.COLORS.SUCCESS;
     } else if (file && file.type === 'text') {
         AppState.uploadedFiles[fileType] = file;
@@ -369,14 +383,81 @@ function updatePreview(fileType, file) {
     }
 }
 
+/**
+ * 添加文件到文件列表显示
+ * @param {string} fileType - 文件类型
+ * @param {File} file - 文件对象
+ */
+function addFileToList(fileType, file) {
+    const listMap = {
+        [APP_CONSTANTS.FILE_TYPE_PAPER]: DOM.paperFileList,
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET]: DOM.answerSheetFileList,
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_INFO]: DOM.answerInfoFileList
+    };
+    const listEl = listMap[fileType];
+    if (!listEl || !file || !file.name) return;
+    
+    const fileItem = document.createElement('div');
+    fileItem.className = 'file-item';
+    const icon = file.type && file.type.startsWith('image/') ? 'fa-image' : 'fa-file';
+    fileItem.innerHTML = `
+        <i class="fas ${icon}"></i>
+        <span class="file-name">${file.name}</span>
+        <span class="file-size">${formatFileSize(file.size)}</span>
+        <button class="file-remove-btn" title="移除">&times;</button>
+    `;
+    
+    // 移除按钮事件
+    fileItem.querySelector('.file-remove-btn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeFileFromList(fileType, file.name, fileItem);
+    });
+    
+    listEl.appendChild(fileItem);
+}
+
+/**
+ * 从文件列表中移除文件
+ * @param {string} fileType - 文件类型
+ * @param {string} fileName - 文件名
+ * @param {HTMLElement} fileItem - DOM元素
+ */
+function removeFileFromList(fileType, fileName, fileItem) {
+    // 从DOM移除
+    fileItem.remove();
+    
+    // 从 AppState 移除
+    if (Array.isArray(AppState.uploadedFiles[fileType])) {
+        AppState.uploadedFiles[fileType] = AppState.uploadedFiles[fileType].filter(f => f.name !== fileName);
+    }
+    
+    // 更新文件信息
+    const fileInfoEl = document.getElementById(`${fileType}FileInfo`);
+    if (fileInfoEl) {
+        const count = Array.isArray(AppState.uploadedFiles[fileType]) ? AppState.uploadedFiles[fileType].length : 0;
+        if (count > 0) {
+            fileInfoEl.textContent = `已选择 ${count} 个文件`;
+            fileInfoEl.style.color = APP_CONSTANTS.COLORS.SUCCESS;
+        } else {
+            fileInfoEl.textContent = '';
+        }
+    }
+}
+
 // ==================== 按钮点击处理函数 ====================
 
 /**
  * 处理"开始分析"按钮点击
  */
 async function handleAnalyzeClick() {
-    // 检查是否有文件上传
-    const hasFiles = Object.values(AppState.uploadedFiles).some(file => file !== null);
+    // 检查是否有文件上传（支持数组或文本对象）
+    const hasFiles = Object.entries(AppState.uploadedFiles).some(([key, files]) => {
+        if (Array.isArray(files)) {
+            return files.length > 0;
+        }
+        // 文本对象（answerInfo）
+        return files !== null && files !== undefined;
+    });
     if (!hasFiles) {
         alert(APP_CONSTANTS.ERROR_MESSAGES.NO_FILES);
         return;
@@ -387,12 +468,16 @@ async function handleAnalyzeClick() {
     try {
         const formData = new FormData();
         
-        // 添加文件到FormData
-        Object.entries(AppState.uploadedFiles).forEach(([key, file]) => {
-            if (file && file.file) {
-                formData.append(key, file.file);
-            } else if (key === APP_CONSTANTS.FILE_TYPE_ANSWER_INFO && file && file.type === 'text') {
-                formData.append('answerInfoText', file.content);
+        // 添加多文件到FormData
+        Object.entries(AppState.uploadedFiles).forEach(([key, files]) => {
+            if (Array.isArray(files)) {
+                files.forEach(fileObj => {
+                    if (fileObj && fileObj.file) {
+                        formData.append(key, fileObj.file, fileObj.name);
+                    }
+                });
+            } else if (key === APP_CONSTANTS.FILE_TYPE_ANSWER_INFO && files && files.type === 'text') {
+                formData.append('answerInfoText', files.content);
             }
         });
         
@@ -433,9 +518,9 @@ async function handleAnalyzeClick() {
 function handleResetClick() {
     // 重置上传状态
     AppState.uploadedFiles = {
-        [APP_CONSTANTS.FILE_TYPE_PAPER]: null,
-        [APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET]: null,
-        [APP_CONSTANTS.FILE_TYPE_ANSWER_INFO]: null
+        [APP_CONSTANTS.FILE_TYPE_PAPER]: [],
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET]: [],
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_INFO]: []
     };
     
     // 重置文件输入
@@ -448,6 +533,11 @@ function handleResetClick() {
     DOM.paperFileInfo.textContent = '';
     DOM.answerSheetFileInfo.textContent = '';
     DOM.answerInfoFileInfo.textContent = '';
+
+    // 清空文件列表显示
+    [DOM.paperFileList, DOM.answerSheetFileList, DOM.answerInfoFileList].forEach(list => {
+        if (list) list.innerHTML = '';
+    });
     
     // 重置预览
     updatePreview(APP_CONSTANTS.FILE_TYPE_PAPER, null);
@@ -894,54 +984,63 @@ async function loadSessionMaterials(sessionId) {
             // 更新材料预览区域
             const materials = result.data.materials;
             
-            // 更新试卷预览
+            // 更新试卷预览（支持多文件）
             if (materials.paper) {
-                if (materials.paper.type === 'file' && materials.paper.exists) {
-                    DOM.paperPreview.innerHTML = `
-                        <div style="text-align: center;">
-                            <i class="fas fa-file-pdf" style="font-size: 3rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; margin-bottom: 0.5rem;"></i>
-                            <p style="font-size: 0.9rem; color: #666;">${materials.paper.filename}</p>
-                            <a href="${materials.paper.url}" target="_blank" style="font-size: 0.8rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; text-decoration: none;">
+                if (materials.paper.type === 'files' && materials.paper.exists && materials.paper.files) {
+                    DOM.paperPreview.innerHTML = materials.paper.files.map(f => `
+                        <div style="text-align: center; margin-bottom: 0.5rem; padding: 0.3rem; border-bottom: 1px solid #eee;">
+                            <i class="fas fa-file-pdf" style="font-size: 2rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; margin-bottom: 0.25rem;"></i>
+                            <p style="font-size: 0.8rem; color: #666;">${f.filename}</p>
+                            <a href="${f.url}" target="_blank" style="font-size: 0.7rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; text-decoration: none;">
                                 <i class="fas fa-external-link-alt"></i> 查看文件
                             </a>
                         </div>
-                    `;
+                    `).join('');
                 } else {
-                    DOM.paperPreview.innerHTML = '<p class="no-material">试卷文件不存在或已删除</p>';
+                    DOM.paperPreview.innerHTML = '<p class="no-material">未上传试卷</p>';
                 }
             } else {
                 DOM.paperPreview.innerHTML = '<p class="no-material">未上传试卷</p>';
             }
             
-            // 更新答题卡预览
+            // 更新答题卡预览（支持多文件）
             if (materials.answerSheet) {
-                if (materials.answerSheet.type === 'file' && materials.answerSheet.exists) {
-                    DOM.answerSheetPreview.innerHTML = `
-                        <img src="${materials.answerSheet.url}" alt="${materials.answerSheet.filename}" 
-                             style="max-width: 100%; max-height: 200px; border-radius: 4px; cursor: pointer;" 
-                             onclick="window.open('${materials.answerSheet.url}', '_blank')">
-                        <p style="margin-top: 0.5rem; font-size: 0.8rem; color: #666;">${materials.answerSheet.filename}</p>
-                        <p style="font-size: 0.7rem; color: #999; margin-top: 0.2rem;">点击图片查看原图</p>
-                    `;
+                if (materials.answerSheet.type === 'files' && materials.answerSheet.exists && materials.answerSheet.files) {
+                    DOM.answerSheetPreview.innerHTML = materials.answerSheet.files.map(f => `
+                        <div style="margin-bottom: 0.5rem; padding: 0.3rem; text-align: center;">
+                            <img src="${f.url}" alt="${f.filename}" 
+                                 style="max-width: 100%; max-height: 150px; border-radius: 4px; cursor: pointer;" 
+                                 onclick="window.open('${f.url}', '_blank')">
+                            <p style="margin-top: 0.25rem; font-size: 0.75rem; color: #666;">${f.filename}</p>
+                        </div>
+                    `).join('');
                 } else {
-                    DOM.answerSheetPreview.innerHTML = '<p class="no-material">答题卡文件不存在或已删除</p>';
+                    DOM.answerSheetPreview.innerHTML = '<p class="no-material">未上传答题卡</p>';
                 }
             } else {
                 DOM.answerSheetPreview.innerHTML = '<p class="no-material">未上传答题卡</p>';
             }
             
-            // 更新答题情况预览
+            // 更新答题情况预览（支持多文件+文本）
             if (materials.answerInfo) {
-                if (materials.answerInfo.type === 'file' && materials.answerInfo.exists) {
-                    DOM.answerInfoPreview.innerHTML = `
-                        <div style="text-align: center;">
-                            <i class="fas fa-file-alt" style="font-size: 3rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; margin-bottom: 0.5rem;"></i>
-                            <p style="font-size: 0.9rem; color: #666;">${materials.answerInfo.filename}</p>
-                            <a href="${materials.answerInfo.url}" target="_blank" style="font-size: 0.8rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; text-decoration: none;">
+                if (materials.answerInfo.type === 'files' && materials.answerInfo.exists && materials.answerInfo.files) {
+                    DOM.answerInfoPreview.innerHTML = materials.answerInfo.files.map(f => `
+                        <div style="text-align: center; margin-bottom: 0.5rem; padding: 0.3rem; border-bottom: 1px solid #eee;">
+                            <i class="fas fa-file-alt" style="font-size: 2rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; margin-bottom: 0.25rem;"></i>
+                            <p style="font-size: 0.8rem; color: #666;">${f.filename}</p>
+                            <a href="${f.url}" target="_blank" style="font-size: 0.7rem; color: ${APP_CONSTANTS.COLORS.PRIMARY}; text-decoration: none;">
                                 <i class="fas fa-external-link-alt"></i> 查看文件
                             </a>
                         </div>
-                    `;
+                    `).join('');
+                    if (materials.answerInfo.text_content) {
+                        DOM.answerInfoPreview.innerHTML += `
+                            <div style="background: white; padding: 0.5rem; border-radius: 4px; max-height: 150px; overflow-y: auto;">
+                                <p style="font-size: 0.7rem; color: #999;">文本内容：</p>
+                                <p style="margin: 0; font-size: 0.9rem; line-height: 1.4;">${materials.answerInfo.text_content.substring(0, 200)}${(materials.answerInfo.text_content || '').length > 200 ? '...' : ''}</p>
+                            </div>
+                        `;
+                    }
                 } else if (materials.answerInfo.type === 'text') {
                     const textContent = materials.answerInfo.content || '';
                     DOM.answerInfoPreview.innerHTML = `
@@ -951,7 +1050,7 @@ async function loadSessionMaterials(sessionId) {
                         <p style="font-size: 0.7rem; color: #999; margin-top: 0.2rem;">文本答题情况</p>
                     `;
                 } else {
-                    DOM.answerInfoPreview.innerHTML = '<p class="no-material">答题情况文件不存在或已删除</p>';
+                    DOM.answerInfoPreview.innerHTML = '<p class="no-material">未上传答题情况</p>';
                 }
             } else {
                 DOM.answerInfoPreview.innerHTML = '<p class="no-material">未上传答题情况</p>';

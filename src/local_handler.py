@@ -75,9 +75,16 @@ class LocalFileHandler:
             logger.error(f"文本文件读取失败: {e}")
             return ""
 
-    def get_session_materials_content(self, session_id, session_data):
-        """组装会话材料文本内容（试卷文本、答题情况文本）"""
-        if not session_data:
+    def get_session_materials_content(self, session_id, session_data, session_files=None):
+        """
+        组装会话材料文本内容（试卷文本、答题情况文本）。
+        同时支持旧 sessions 表单文件字段 + 新 session_files 多文件表。
+
+        :param session_id: 会话 ID
+        :param session_data: sessions 表查询结果（可能为 None）
+        :param session_files: session_files 表多文件映射，如 {'paper': ['a.pdf', 'b.pdf'], 'answer_info': [...]}
+        """
+        if not session_data and not session_files:
             logger.warning(f"获取会话材料内容失败: 会话不存在 - {session_id}")
             return None
 
@@ -87,32 +94,27 @@ class LocalFileHandler:
             'answer_info': ''
         }
 
-        if session_data['paper_file']:
+        # ---- 收集所有需要读取文本的文件 ----
+        # 1. 先处理旧的单文件字段（sessions 表 paper_file）
+        if session_data and session_data.get('paper_file'):
             paper_path = config.UPLOAD_FOLDER / session_data['paper_file']
-            if paper_path.exists():
-                suffix = paper_path.suffix.lower()
-                if suffix == '.pdf':
-                    materials_content['paper'] = self.extract_pdf_text(paper_path)
-                elif suffix == '.txt':
-                    materials_content['paper'] = self.read_text_file(paper_path)
-                else:
-                    logger.info(f"试卷文件为图片格式，将在多模态中处理: {paper_path}")
-            else:
-                logger.warning(f"试卷文件不存在: {paper_path}")
+            self._append_text_from_file(paper_path, materials_content, 'paper')
 
-        if session_data['answer_info']:
+        # 2. 处理旧的 answer_info 字段
+        if session_data and session_data.get('answer_info'):
             if session_data['answer_info'].startswith('answer_info_'):
                 info_path = config.UPLOAD_FOLDER / session_data['answer_info']
-                if info_path.exists():
-                    if info_path.suffix.lower() == '.txt':
-                        materials_content['answer_info'] = self.read_text_file(info_path)
-                    else:
-                        logger.info(f"答题情况文件为图片格式，将在多模态中处理: {info_path}")
-                else:
-                    logger.warning(f"答题情况文件不存在: {info_path}")
+                self._append_text_from_file(info_path, materials_content, 'answer_info')
             else:
                 materials_content['answer_info'] = session_data['answer_info']
                 logger.info(f"答题情况为文本输入，字符数: {len(materials_content['answer_info'])}")
+
+        # 3. 处理新的多文件表 session_files
+        if session_files:
+            for file_type, filenames in session_files.items():
+                for fname in filenames:
+                    filepath = config.UPLOAD_FOLDER / fname
+                    self._append_text_from_file(filepath, materials_content, file_type)
 
         logger.info(
             f"成功获取会话材料内容: session_id={session_id}, "
@@ -121,27 +123,69 @@ class LocalFileHandler:
         )
         return materials_content
 
-    def get_session_image_files(self, session_data):
-        """获取会话中所有图片文件路径列表，供多模态分析使用"""
-        if not session_data:
+    def _append_text_from_file(self, filepath, materials_content, file_type):
+        """
+        根据文件路径读取文本内容并追加到 materials_content 对应类型中。
+
+        :param filepath: Path 对象
+        :param materials_content: 材料内容字典
+        :param file_type: 材料类型（paper/answer_info/answer_sheet）
+        """
+        if not filepath.exists():
+            logger.warning(f"文件不存在: {filepath}")
+            return
+
+        # 确保 file_type 在字典中有 key
+        if file_type not in materials_content:
+            materials_content[file_type] = ''
+
+        suffix = filepath.suffix.lower()
+        if suffix == '.pdf':
+            text = self.extract_pdf_text(filepath)
+            if text:
+                materials_content[file_type] += ('\n\n---\n\n' if materials_content[file_type] else '') + text
+        elif suffix == '.txt':
+            text = self.read_text_file(str(filepath))
+            if text:
+                materials_content[file_type] += ('\n\n---\n\n' if materials_content[file_type] else '') + text
+        else:
+            logger.info(f"文件为图片/非文本格式，将在多模态中处理: {filepath}")
+
+    def get_session_image_files(self, session_data, session_files=None):
+        """
+        获取会话中所有图片文件路径列表，供多模态分析使用。
+        同时支持旧 sessions 表单文件字段 + 新 session_files 多文件表。
+
+        :param session_data: sessions 表查询结果
+        :param session_files: session_files 多文件映射
+        """
+        if not session_data and not session_files:
             return []
 
         image_files = []
         image_extensions = {'.jpg', '.jpeg', '.png', '.gif'}
 
-        if session_data['answer_sheet_file']:
-            sheet_path = config.UPLOAD_FOLDER / session_data['answer_sheet_file']
-            if sheet_path.exists() and sheet_path.suffix.lower() in image_extensions:
-                image_files.append(str(sheet_path))
-                logger.info(f"找到答题卡图片: {sheet_path}")
+        # 旧的单文件字段
+        if session_data:
+            if session_data.get('answer_sheet_file'):
+                self._add_image_if_exists(session_data['answer_sheet_file'], image_files, image_extensions)
+            if session_data.get('answer_info') and session_data['answer_info'].startswith('answer_info_'):
+                self._add_image_if_exists(session_data['answer_info'], image_files, image_extensions)
 
-        if session_data['answer_info'] and session_data['answer_info'].startswith('answer_info_'):
-            info_path = config.UPLOAD_FOLDER / session_data['answer_info']
-            if info_path.exists() and info_path.suffix.lower() in image_extensions:
-                image_files.append(str(info_path))
-                logger.info(f"找到答题情况图片: {info_path}")
+        # 新的多文件表
+        if session_files:
+            for file_type, filenames in session_files.items():
+                for fname in filenames:
+                    self._add_image_if_exists(fname, image_files, image_extensions)
 
         return image_files
+
+    def _add_image_if_exists(self, filename, image_list, image_extensions):
+        """如果文件存在且为图片格式，添加路径到列表"""
+        filepath = config.UPLOAD_FOLDER / filename
+        if filepath.exists() and filepath.suffix.lower() in image_extensions:
+            image_list.append(str(filepath))
+            logger.info(f"找到图片: {filepath}")
 
     @staticmethod
     def encode_image_to_base64(image_path):
@@ -168,38 +212,52 @@ class LocalFileHandler:
             logger.error(f"图片编码失败 {image_path}: {e}")
             return ""
 
-    def get_session_images_base64(self, session_data):
+    def get_session_images_base64(self, session_data, session_files=None):
         """
         获取会话中所有图片文件的 base64 编码字典。
-        返回格式: {'answer_sheet': 'data:image/...', 'answer_info': 'data:image/...'}
+        支持旧 sessions 单文件字段 + 新 session_files 多文件表。
+        返回格式: {'answer_sheet': 'data:image/...', 'answer_info': 'data:image/...',
+                   'answer_sheet_1': 'data:image/...', ...}
 
-        :param session_data: 数据库返回的会话文件信息
-        :return: dict[str, str]  图片类型 -> base64 data URL
+        :param session_data: sessions 表查询结果
+        :param session_files: session_files 多文件映射
+        :return: dict[str, str]  key -> base64 data URL
         """
-        if not session_data:
+        if not session_data and not session_files:
             return {}
 
         result = {}
         image_extensions = {'.jpg', '.jpeg', '.png', '.gif'}
 
-        # 答题卡图片
-        if session_data.get('answer_sheet_file'):
-            sheet_path = config.UPLOAD_FOLDER / session_data['answer_sheet_file']
-            if sheet_path.exists() and sheet_path.suffix.lower() in image_extensions:
-                encoded = self.encode_image_to_base64(str(sheet_path))
-                if encoded:
-                    result['answer_sheet'] = encoded
+        # 旧字段：答题卡单图片
+        if session_data and session_data.get('answer_sheet_file'):
+            self._add_image_base64_if_matches(
+                session_data['answer_sheet_file'], 'answer_sheet', result, image_extensions
+            )
 
-        # 答题情况图片（仅当是文件名而非文本时）
-        if session_data.get('answer_info') and session_data['answer_info'].startswith('answer_info_'):
-            info_path = config.UPLOAD_FOLDER / session_data['answer_info']
-            if info_path.exists() and info_path.suffix.lower() in image_extensions:
-                encoded = self.encode_image_to_base64(str(info_path))
-                if encoded:
-                    result['answer_info'] = encoded
+        # 旧字段：答题情况图片
+        if session_data and session_data.get('answer_info') and session_data['answer_info'].startswith('answer_info_'):
+            self._add_image_base64_if_matches(
+                session_data['answer_info'], 'answer_info', result, image_extensions
+            )
+
+        # 新多文件表：遍历所有文件
+        if session_files:
+            for file_type, filenames in session_files.items():
+                for idx, fname in enumerate(filenames):
+                    key = file_type if len(filenames) == 1 else f"{file_type}_{idx}"
+                    self._add_image_base64_if_matches(fname, key, result, image_extensions)
 
         logger.info(f"获取会话图片base64: {list(result.keys())}")
         return result
+
+    def _add_image_base64_if_matches(self, filename, key, result_dict, image_extensions):
+        """如果文件是图片格式，编码并加入字典"""
+        filepath = config.UPLOAD_FOLDER / filename
+        if filepath.exists() and filepath.suffix.lower() in image_extensions:
+            encoded = self.encode_image_to_base64(str(filepath))
+            if encoded:
+                result_dict[key] = encoded
 
     @staticmethod
     def should_include_textbook(message):
