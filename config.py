@@ -39,10 +39,6 @@ class Config:
         '化学': ['MinerU_markdown_鲁科版_选必3_2046824535412764672.md']
     }
 
-    # 保留旧框架，随时能用的同时
-    # 可以调整使用新框架，来灰测
-    USE_NEW_CLIENT = True
-
 # 创建必要目录
 def create_directories():
     """创建必要的目录结构"""
