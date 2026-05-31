@@ -492,6 +492,12 @@ async function handleAnalyzeClick() {
             }
         });
         
+        // 添加学科选择
+        const subjectSelect = document.getElementById('subjectSelect');
+        if (subjectSelect && subjectSelect.value) {
+            formData.append('subject', subjectSelect.value);
+        }
+        
         simulateUploadProgress();
         
         const response = await fetch('/upload', {

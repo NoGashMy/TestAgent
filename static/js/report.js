@@ -113,6 +113,10 @@ function renderReportData() {
             day: 'numeric'
         });
     }
+
+    if (data.subject) {
+        ReportDOM.subject.textContent = data.subject;
+    }
     
     // 更新报告内容
     if (data.knowledgeAnalysis && data.knowledgeAnalysis !== '待分析') {
@@ -193,7 +197,7 @@ function renderHistoryReports() {
             <div class="history-preview">
                 <h4>${report.sessionName || '错题分析报告'}</h4>
                 <p>${formattedDate}</p>
-                <span class="subject-tag">数学</span>
+                <span class="subject-tag">${report.subject || '全部'}</span>
             </div>
             <button class="btn-delete" title="删除报告">
                 <i class="fas fa-trash"></i>

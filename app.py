@@ -428,7 +428,8 @@ def get_report_detail(report_id):
                 'errorAnalysis': report['error_analysis'],
                 'improvementSuggestions': report['improvement_suggestions'],
                 'conversationSummary': report['conversation_summary'],
-                'createdAt': report['created_at']
+                'createdAt': report['created_at'],
+                'subject': report['subject'] or '全部'
             }
         })
     except Exception as e:

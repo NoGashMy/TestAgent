@@ -233,12 +233,15 @@ class DatabaseManager:
         conn.close()
 
     def get_report(self, report_id):
-        """获取单个报告详情"""
+        """获取单个报告详情，关联会话获取学科"""
         conn = self._get_connection()
         cursor = conn.cursor()
         cursor.execute(
-            'SELECT knowledge_analysis, error_analysis, improvement_suggestions, '
-            'conversation_summary, created_at FROM reports WHERE id = ?',
+            'SELECT r.knowledge_analysis, r.error_analysis, r.improvement_suggestions, '
+            'r.conversation_summary, r.created_at, s.subject '
+            'FROM reports r '
+            'JOIN sessions s ON r.session_id = s.id '
+            'WHERE r.id = ?',
             (report_id,)
         )
         report = cursor.fetchone()
@@ -246,11 +249,11 @@ class DatabaseManager:
         return report
 
     def get_all_reports(self):
-        """获取所有报告列表，关联会话名称"""
+        """获取所有报告列表，关联会话名称和学科"""
         conn = self._get_connection()
         cursor = conn.cursor()
         cursor.execute('''
-            SELECT r.id, r.session_id, r.created_at, s.name
+            SELECT r.id, r.session_id, r.created_at, s.name, s.subject
             FROM reports r
             JOIN sessions s ON r.session_id = s.id
             ORDER BY r.created_at DESC
@@ -263,7 +266,8 @@ class DatabaseManager:
                 'id': r['id'],
                 'sessionId': r['session_id'],
                 'createdAt': r['created_at'],
-                'sessionName': r['name']
+                'sessionName': r['name'],
+                'subject': r['subject'] or '全部'
             }
             for r in reports
         ]
