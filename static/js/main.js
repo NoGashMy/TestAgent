@@ -431,6 +431,17 @@ function removeFileFromList(fileType, fileName, fileItem) {
         AppState.uploadedFiles[fileType] = AppState.uploadedFiles[fileType].filter(f => f.name !== fileName);
     }
     
+    // 清空对应 file input 的 value，确保再次选择同一文件时能触发 change 事件
+    const inputMap = {
+        [APP_CONSTANTS.FILE_TYPE_PAPER]: DOM.paperFile,
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_SHEET]: DOM.answerSheetFile,
+        [APP_CONSTANTS.FILE_TYPE_ANSWER_INFO]: DOM.answerInfoFile
+    };
+    const fileInput = inputMap[fileType];
+    if (fileInput) {
+        fileInput.value = '';
+    }
+    
     // 更新文件信息
     const fileInfoEl = document.getElementById(`${fileType}FileInfo`);
     if (fileInfoEl) {

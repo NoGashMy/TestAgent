@@ -30,8 +30,13 @@ class LocalFileHandler:
         ext = filename.rsplit('.', 1)[1].lower()
         return ext in config.ALLOWED_EXTENSIONS.get(file_type, set())
 
-    def save_file(self, file, file_type):
-        """保存上传文件到 uploads 目录，返回生成的文件名"""
+    def save_file(self, file, file_type, counter=None):
+        """保存上传文件到 uploads 目录，返回生成的文件名。
+        
+        :param file: 上传的文件对象
+        :param file_type: 文件类型（paper/answer_sheet/answer_info）
+        :param counter: 同批次序号（从 1 开始），用于同批次同名文件区分
+        """
         if not file or file.filename == '':
             return None
 
@@ -39,7 +44,19 @@ class LocalFileHandler:
         for allowed_type in allowed_types:
             if self.allowed_file(file.filename, allowed_type):
                 timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-                filename = secure_filename(f"{file_type}_{timestamp}_{file.filename}")
+                safe_name = secure_filename(file.filename)
+                # 解析文件名和扩展名
+                if '.' in safe_name:
+                    name_part, ext_part = safe_name.rsplit('.', 1)
+                else:
+                    name_part, ext_part = safe_name, ''
+                
+                # 同批次同名文件用数字后缀区分：(1), (2), (3)
+                if counter and counter > 1:
+                    filename = f"{file_type}_{timestamp}_{name_part}({counter}).{ext_part}" if ext_part else f"{file_type}_{timestamp}_{name_part}({counter})"
+                else:
+                    filename = f"{file_type}_{timestamp}_{name_part}.{ext_part}" if ext_part else f"{file_type}_{timestamp}_{name_part}"
+                
                 filepath = config.UPLOAD_FOLDER / filename
                 file.save(filepath)
                 return filename
@@ -87,6 +104,10 @@ class LocalFileHandler:
         if not session_data and not session_files:
             logger.warning(f"获取会话材料内容失败: 会话不存在 - {session_id}")
             return None
+
+        # 将 sqlite3.Row 转为 dict 以支持 .get() 方法
+        if session_data is not None:
+            session_data = dict(session_data)
 
         materials_content = {
             'paper': '',
@@ -162,6 +183,10 @@ class LocalFileHandler:
         if not session_data and not session_files:
             return []
 
+        # 将 sqlite3.Row 转为 dict 以支持 .get() 方法
+        if session_data is not None:
+            session_data = dict(session_data)
+
         image_files = []
         image_extensions = {'.jpg', '.jpeg', '.png', '.gif'}
 
@@ -225,6 +250,10 @@ class LocalFileHandler:
         """
         if not session_data and not session_files:
             return {}
+
+        # 将 sqlite3.Row 转为 dict 以支持 .get() 方法
+        if session_data is not None:
+            session_data = dict(session_data)
 
         result = {}
         image_extensions = {'.jpg', '.jpeg', '.png', '.gif'}

@@ -9,6 +9,7 @@ import logging
 from datetime import datetime
 from pathlib import Path
 from flask import Flask, render_template, request, jsonify, send_from_directory
+from werkzeug.utils import secure_filename
 
 from config import config, create_directories
 from src.database import DatabaseManager
@@ -135,24 +136,33 @@ def upload_file():
         info_files = request.files.getlist('answerInfo')
         answer_info_text = request.form.get('answerInfoText')
 
-        # 保存多文件
+        # 保存多文件，同批次同名文件用数字后缀区分
         paper_filenames = []
+        paper_name_count = {}
         for f in paper_files:
-            fn = file_handler.save_file(f, 'paper')
+            safe = secure_filename(f.filename)
+            paper_name_count[safe] = paper_name_count.get(safe, 0) + 1
+            fn = file_handler.save_file(f, 'paper', counter=paper_name_count[safe])
             if fn:
                 paper_filenames.append(fn)
         paper_filename = paper_filenames[0] if paper_filenames else None
 
         sheet_filenames = []
+        sheet_name_count = {}
         for f in sheet_files:
-            fn = file_handler.save_file(f, 'answer_sheet')
+            safe = secure_filename(f.filename)
+            sheet_name_count[safe] = sheet_name_count.get(safe, 0) + 1
+            fn = file_handler.save_file(f, 'answer_sheet', counter=sheet_name_count[safe])
             if fn:
                 sheet_filenames.append(fn)
         answer_sheet_filename = sheet_filenames[0] if sheet_filenames else None
 
         info_filenames = []
+        info_name_count = {}
         for f in info_files:
-            fn = file_handler.save_file(f, 'answer_info')
+            safe = secure_filename(f.filename)
+            info_name_count[safe] = info_name_count.get(safe, 0) + 1
+            fn = file_handler.save_file(f, 'answer_info', counter=info_name_count[safe])
             if fn:
                 info_filenames.append(fn)
         answer_info_value = answer_info_text or (info_filenames[0] if info_filenames else None)
@@ -489,7 +499,9 @@ def get_session_materials(session_id):
                 materials['files'][file_type] = [_make_file_entry(f) for f in filenames]
 
         # ---- 兼容旧 sessions 表单文件字段 ----
-        if session_data:
+        # 将 sqlite3.Row 转为 dict 以支持 .get() 方法
+        if session_data is not None:
+            session_data = dict(session_data)
             # 旧试卷字段（仅当多文件表没有 paper 时补充）
             if session_data.get('paper_file') and 'paper' not in materials['files']:
                 materials['files']['paper'] = [_make_file_entry(session_data['paper_file'])]
