@@ -45,13 +45,29 @@ class LocalFileHandler:
             if self.allowed_file(file.filename, allowed_type):
                 timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
                 safe_name = secure_filename(file.filename)
-                # 解析文件名和扩展名
+                
+                # 从原始文件名提取扩展名（secure_filename 可能删除中文字符导致丢失扩展名）
+                original_filename = file.filename
+                if '.' in original_filename:
+                    original_ext = original_filename.rsplit('.', 1)[1].lower()
+                else:
+                    original_ext = ''
+                
+                # 解析 safe_name 中的扩展名
                 if '.' in safe_name:
                     name_part, ext_part = safe_name.rsplit('.', 1)
                 else:
                     name_part, ext_part = safe_name, ''
                 
-                # 同批次同名文件用数字后缀区分：(1), (2), (3)
+                # 优先使用 safe_name 中的扩展名，如果丢失则用原始扩展名补充
+                if not ext_part and original_ext:
+                    ext_part = original_ext
+                
+                # 如果 safe_name 为空（中文全被删除），使用默认名称
+                if not name_part:
+                    name_part = 'file'
+                
+                # 同批次同类型多文件用数字序号区分：(1), (2), (3)
                 if counter and counter > 1:
                     filename = f"{file_type}_{timestamp}_{name_part}({counter}).{ext_part}" if ext_part else f"{file_type}_{timestamp}_{name_part}({counter})"
                 else:

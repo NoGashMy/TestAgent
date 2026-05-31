@@ -137,33 +137,24 @@ def upload_file():
         info_files = request.files.getlist('answerInfo')
         answer_info_text = request.form.get('answerInfoText')
 
-        # 保存多文件，同批次同名文件用数字后缀区分
+        # 保存多文件，同类型下多文件用数字序号区分：(1), (2), (3)
         paper_filenames = []
-        paper_name_count = {}
-        for f in paper_files:
-            safe = secure_filename(f.filename)
-            paper_name_count[safe] = paper_name_count.get(safe, 0) + 1
-            fn = file_handler.save_file(f, 'paper', counter=paper_name_count[safe])
+        for idx, f in enumerate(paper_files, start=1):
+            fn = file_handler.save_file(f, 'paper', counter=idx)
             if fn:
                 paper_filenames.append(fn)
         paper_filename = paper_filenames[0] if paper_filenames else None
 
         sheet_filenames = []
-        sheet_name_count = {}
-        for f in sheet_files:
-            safe = secure_filename(f.filename)
-            sheet_name_count[safe] = sheet_name_count.get(safe, 0) + 1
-            fn = file_handler.save_file(f, 'answer_sheet', counter=sheet_name_count[safe])
+        for idx, f in enumerate(sheet_files, start=1):
+            fn = file_handler.save_file(f, 'answer_sheet', counter=idx)
             if fn:
                 sheet_filenames.append(fn)
         answer_sheet_filename = sheet_filenames[0] if sheet_filenames else None
 
         info_filenames = []
-        info_name_count = {}
-        for f in info_files:
-            safe = secure_filename(f.filename)
-            info_name_count[safe] = info_name_count.get(safe, 0) + 1
-            fn = file_handler.save_file(f, 'answer_info', counter=info_name_count[safe])
+        for idx, f in enumerate(info_files, start=1):
+            fn = file_handler.save_file(f, 'answer_info', counter=idx)
             if fn:
                 info_filenames.append(fn)
         answer_info_value = answer_info_text or (info_filenames[0] if info_filenames else None)
