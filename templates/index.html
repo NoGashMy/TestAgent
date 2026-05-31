@@ -67,7 +67,9 @@
                             background-color: white;
                         ">
                             <option value="全部">全部</option>
-                            <option value="化学">化学</option>
+                            {% for subject in subjects %}
+                            <option value="{{ subject }}">{{ subject }}</option>
+                            {% endfor %}
                         </select>
                         <p style="color: #666; font-size: 0.85rem; margin-top: 0.5rem;">
                             选择学科可以帮助AI更好地结合教材内容进行分析

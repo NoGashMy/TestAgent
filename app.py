@@ -115,7 +115,8 @@ create_directories()
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    subjects = config.SUBJECT_TEXTBOOKS.keys()
+    return render_template('index.html', subjects=subjects)
 
 
 @app.route('/report')
@@ -332,6 +333,7 @@ def generate_report():
         report = ai_client.call_report(conversation_text)
         report_content = report.get('content', '')
         logger.info(f"AI报告生成完成，字符数: {len(report_content)}")
+        logger.info(f"{report_content[:50]}...")
 
         # 解析报告内容
         sections = {key: '待分析' for key in REPORT_SECTIONS.keys()}

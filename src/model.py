@@ -276,13 +276,14 @@ class AIModelClient:
 
         return self.call(enhanced_message)
 
-    def call_report(self, message: str) -> dict:
+    def call_report(self, history: str) -> dict:
         """
-        报告生成的抽象接口，直接转接 call 方法。
+        报告生成的抽象接口
 
-        :param message: 报告生成提示词
+        :param history: 报告生成的历史对话文本
         :return: 同 call() 的返回字典
         """
+        message = f"{self.AI_PROMPTS['REPORT']}\n\n----------\n\n对话历史：\n{history}"
         return self.call(message)
 
     # ======================== 主调用方法 ========================

@@ -44,7 +44,6 @@ function cacheReportDOMElements() {
     ReportDOM.historyEmpty = document.getElementById('historyEmpty');
     
     ReportDOM.downloadReportBtn = document.getElementById('downloadReportBtn');
-    ReportDOM.printReportBtn = document.getElementById('printReportBtn');
     ReportDOM.newAnalysisBtn = document.getElementById('newAnalysisBtn');
     ReportDOM.refreshHistoryBtn = document.getElementById('refreshHistoryBtn');
 }
@@ -53,9 +52,6 @@ function cacheReportDOMElements() {
 function initReportEventListeners() {
     // 下载报告按钮
     ReportDOM.downloadReportBtn.addEventListener('click', handleDownloadReport);
-    
-    // 打印报告按钮
-    ReportDOM.printReportBtn.addEventListener('click', handlePrintReport);
     
     // 新的分析按钮
     ReportDOM.newAnalysisBtn.addEventListener('click', handleNewAnalysis);
@@ -258,10 +254,6 @@ ${ReportState.reportData.conversationSummary || '无数据'}
         console.error('下载报告失败:', error);
         alert('下载报告失败，请重试');
     }
-}
-
-function handlePrintReport() {
-    window.print();
 }
 
 function handleNewAnalysis() {
